@@ -91,8 +91,8 @@ Live order adapter, WebSocket feeds (REST polling is used), open-interest and
 liquidation history, implied volatility, news and sentiment, web dashboard.
 The full list of what the original brief asked for and was deliberately left out,
 with reasons, and the enterprise items that do not apply to a single-user local
-tool, are in the README sections
-[What the original brief asked for that is deliberately not built](../README.md#what-the-original-brief-asked-for-that-is-deliberately-not-built)
-and [Not applicable](../README.md#not-applicable).
+tool, are in
+[What the original brief asked for that is deliberately not built](scope.md#what-the-original-brief-asked-for-that-is-deliberately-not-built)
+and [Not applicable](scope.md#not-applicable).
 
 See also: `README.md`, `docs/operations.md`, `docs/research-protocol.md`, `docs/adr/`.
