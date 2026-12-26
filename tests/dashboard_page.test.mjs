@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { createFeed } from "../regimebot/dashboard/static/feed.js";
 import { createFigures } from "../regimebot/dashboard/static/figures.js";
 import { applyTrade, createCandles, mergeLive } from "../regimebot/dashboard/static/live.js";
+import { chosenBot, moneyIn, walletGroups } from "../regimebot/dashboard/static/money.js";
 
 const bar = (time, close, high = close, low = close) => ({ time, open: 10, high, low, close });
 const answer = (candles, live_product = "PF_XBTUSD") => ({ candles, seconds: 3600, live_product });
@@ -255,4 +256,37 @@ test("a failure is shown until a newer request succeeds", async () => {
   (await page.receives(await page.asks())).answers(detail("a", 3));
   await settled();
   assert.equal(page.problem, null);
+});
+
+test("a 100 euro wallet is shown in euros", () => {
+  const { money, own, plain, signed, direction } = moneyIn(1.0695);
+  assert.equal(money(106.95), "€100.00");
+  assert.equal(own(2.139).toFixed(6), "2.000000");
+  assert.equal(plain(-1.0695), "€1.00");
+  assert.equal(money(-1.0695), "−€1.00");
+  assert.deepEqual([signed(1.0695), direction(1.0695)], ["+€1.00", "up"]);
+  assert.deepEqual([signed(-1.0695), direction(-1.0695)], ["−€1.00", "down"]);
+  assert.deepEqual([signed(-0.005), direction(-0.005), money(-0.005)], ["€0.00", "", "€0.00"]);
+});
+
+test("a wallet without a rate stays in dollars", () => {
+  const { money, own, signed } = moneyIn(null);
+  assert.deepEqual([money(10208.91), own(5), signed(-17.98)], ["$10,208.91", 5, "−$17.98"]);
+});
+
+test("the euro wallets come first and one of them is chosen", () => {
+  const bots = [
+    { key: "big", eur_usd: null },
+    { key: "small", eur_usd: 1.0695 },
+    { key: "small2", eur_usd: 1.0695 },
+  ];
+  const { euro, dollar } = walletGroups(bots);
+  assert.deepEqual([euro, dollar].map((group) => group.map((bot) => bot.key)), [
+    ["small", "small2"],
+    ["big"],
+  ]);
+  assert.equal(chosenBot(bots, null).key, "small");
+  assert.equal(chosenBot(bots, "big").key, "big");
+  assert.equal(chosenBot(bots, "gone").key, "small");
+  assert.equal(chosenBot(bots.slice(0, 1), null).key, "big");
 });
