@@ -13,7 +13,7 @@ cd "$(dirname "$0")/.."
 CONFIGS="kraken kraken_trend_longflat kraken_playbook_15m kraken_breakout_1h
   kraken_trend_ls_fill kraken_trend_fast kraken_trend_slow kraken_donchian kraken_momentum
   kraken_hold wallet100_trend wallet100_trend_fast wallet100_trend_slow wallet100_trend_longflat
-  wallet100_donchian wallet100_momentum wallet100_hold"
+  wallet100_donchian wallet100_momentum wallet100_hold wallet100_candidate"
 
 # True when config/<name>.yaml's SQLite database exists and holds at least one run (a placeholder
 # or earlier runs), so a new run cannot take an id another session's lock already uses.

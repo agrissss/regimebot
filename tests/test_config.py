@@ -285,7 +285,8 @@ def test_a_config_can_extend_another_and_change_only_some_keys(tmp_path: Path) -
 
 
 def test_a_wallet100_session_differs_from_its_big_twin_only_in_money() -> None:
-    paths = sorted(DEFAULT_CONFIG_PATH.parent.glob("wallet100_*.yaml"))
+    folder = DEFAULT_CONFIG_PATH.parent
+    paths = sorted(set(folder.glob("wallet100_*.yaml")) - {folder / "wallet100_candidate.yaml"})
     assert len(paths) == 7
     for path in paths:
         small = load_config(path)
@@ -300,6 +301,19 @@ def test_a_wallet100_session_differs_from_its_big_twin_only_in_money() -> None:
                 "backtest.initial_equity": 106.95,
             },
         )
+
+
+def test_the_candidate_is_the_small_long_or_cash_session_with_bigger_positions() -> None:
+    folder = DEFAULT_CONFIG_PATH.parent
+    assert load_config(folder / "wallet100_candidate.yaml") == with_overrides(
+        load_config(folder / "wallet100_trend_longflat.yaml"),
+        {
+            "database_url": "sqlite:///data/paper_wallet100_candidate.db",
+            "strategies.daily_trend.target_vol": 0.15,
+            "risk.max_gross_leverage": 1.0,
+            "risk.max_drawdown": 0.20,
+        },
+    )
 
 
 def test_every_config_file_loads_and_each_kraken_session_has_its_own_database() -> None:

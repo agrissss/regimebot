@@ -290,9 +290,9 @@ scripts/paper_all.sh status   # paper status for each, with its process id; exit
 
 ### The 100 EUR sessions
 
-Seven more sessions run the seven daily rules above that differ in what they trade, each with 100 EUR instead of 10,000 USD. They answer one question: does a rule still work when Kraken's smallest order is a large part of the wallet?
+Eight more sessions paper-trade with 100 EUR instead of 10,000 USD. Seven run the daily rules above that differ in what they trade. The eighth is the candidate described below the table. They answer one question: does a rule still work when Kraken's smallest order is a large part of the wallet?
 
-Each `config/wallet100_*.yaml` extends its 10,000 USD twin and changes three things:
+Each of the seven extends its 10,000 USD twin and changes three things:
 
 | Setting | Value | Why |
 |---|---|---|
@@ -311,6 +311,9 @@ The simulation holds dollars throughout. It does not charge for changing euros i
 | `wallet100_donchian` | `kraken_donchian` | 14000 |
 | `wallet100_momentum` | `kraken_momentum` | 15000 |
 | `wallet100_hold` | `kraken_hold` | 16000 |
+| `wallet100_candidate` | `wallet100_trend_longflat` | 17000 |
+
+`wallet100_candidate` is the futures rule that was not rejected in docs/research-protocol.md, "Daily trend with 100 EUR at every hour of the day". It differs from `wallet100_trend_longflat` in `target_vol` (0.15 instead of 0.08) and in its permanent drawdown halt (20% instead of 10%). In the engine, started on 2021-01-01, the 10% halt ended the run on 2022-11-08 at +4.45%. With 20% the run reached +44.37% by 2026-11-21, with a largest drawdown of 10.27%. Started on 2022-01-01, neither halt was reached and both ended at +29.38%.
 
 Set up their databases as described under "Adding another session", with the ids above.
 
