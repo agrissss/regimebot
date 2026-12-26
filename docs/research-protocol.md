@@ -324,3 +324,29 @@ An order is skipped below 1% of the wallet (rules 1 and 2), below one step, or b
 | 100 EUR against 10,000 EUR, median return a year | | | within 2 points |
 
 Reported but not scored: how many hours would have hit the bot's permanent 10% drawdown halt. If candidates 1 and 2 both pass, spot is preferred unless its median return is more than 1 point a year lower, because a spot position cannot be liquidated.
+
+**Results** (one run, 2026-12-26, `python research/trend_24_hours.py`; the marks above were committed first, in the commit before this section). Each figure is the range or the median over the 24 decision hours, before tax.
+
+| | 1 Futures trend | 2 Spot trend | 3 Breakout |
+|---|---|---|---|
+| Verdict | **not rejected** | **not rejected** | **rejected** |
+| Return a year, median (range) | +6.3% (+4.7% to +7.4%) | +6.8% (+5.5% to +8.3%) | +6.4% (+5.5% to +7.2%) |
+| Hours that beat cash (+2.05% a year) | 24 | 24 | 24 |
+| Deepest drawdown | 12.7% | 14.4% | 14.4% |
+| Median at doubled costs | +5.9% | +5.5% | |
+| Hours above zero from 2025-04-01 | 24 | 24 | 2 |
+| Median Sharpe ratio | 0.81 | | 0.17 below candidate 1 |
+| Shifted runs beaten at 00:00 | 194 of 200 | | |
+| 100 EUR against 10,000 EUR | | | 0.3 points |
+| Not scored: hours that reach the 10% halt | 7 | 13 | 24 |
+
+Read with:
+
+- Candidates 1 and 2 are the same signal, so this is one result seen twice. It is the daily trend rule this project already had, sized for a small wallet, and not a new discovery.
+- 00:00 UTC was not a lucky hour: it sits below the median of candidate 1.
+- The replay is simpler than the engine. It has no daily, weekly or drawdown halt, and it fills at the decision price plus a fixed cost.
+- About 6% a year on 100 EUR is 6 EUR, of which about 2 EUR is what cash paid. The volatility of the wallet was about 8% a year, not 15%: the target is divided by the number of coins as if they moved independently, and the rule is often in cash.
+- At 00:00 the new code gives candidate 1 as +5.93% a year. The program used during the search gave +5.92%.
+- By the rule fixed above, spot is preferred over futures. It needs a connection to a cheaper exchange than Kraken, whose 0.80% spot fee cuts the return about in half.
+
+Decision: candidate 3 is dropped. Candidate 1 goes to paper trading with 100 EUR, where it can run today. Candidate 2 waits for the owner's choice of exchange.
