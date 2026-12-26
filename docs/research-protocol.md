@@ -347,6 +347,6 @@ Read with:
 - The replay is simpler than the engine. It has no daily, weekly or drawdown halt, and it fills at the decision price plus a fixed cost.
 - About 6% a year on 100 EUR is 6 EUR, of which about 2 EUR is what cash paid. The volatility of the wallet was about 8% a year, not 15%: the target is divided by the number of coins as if they moved independently, and the rule is often in cash.
 - At 00:00 the new code gives candidate 1 as +5.93% a year. The program used during the search gave +5.92%.
-- By the rule fixed above, spot is preferred over futures. It needs a connection to a cheaper exchange than Kraken, whose 0.80% spot fee cuts the return about in half.
+- By the rule fixed above, spot is preferred over futures. It needs a connection to a cheaper exchange than Kraken, whose 0.80% spot fee cut the return at 00:00 to +3.1% a year in the search's replay.
 
 Decision: candidate 3 is dropped. Candidate 1 goes to paper trading with 100 EUR, where it can run today. Candidate 2 waits for the owner's choice of exchange.
