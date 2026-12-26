@@ -139,6 +139,20 @@ def test_each_slice_is_capped_by_its_own_bar_and_never_overfills(tmp_path: Path)
     assert decisions(e) == [(D1, "ok", 50.0)]
 
 
+def test_a_working_order_fills_in_whole_order_steps_until_its_target(tmp_path: Path) -> None:
+    e = engine(tmp_path, 30, costs={**FREE, "exchange.qty_steps": {BTC: 0.4}})
+    room_for_half_a_step = 4.0
+    decide(e, D1, 100.0)
+    for k, volume in enumerate([100.0, room_for_half_a_step, 300.0, 1e9]):
+        offer(e, D1 + k * MINUTE, volume)
+    assert slices(e) == [
+        (D1, approx(12 * 0.4)),
+        (D1 + 2 * MINUTE, approx(37 * 0.4)),
+        (D1 + 3 * MINUTE, approx(76 * 0.4)),
+    ]
+    assert e.portfolio.signed_qty(BTC) == approx(50.0) and not e.has_queued_order(BTC)
+
+
 def test_the_rest_is_dropped_with_no_liquidity_when_the_window_ends(tmp_path: Path) -> None:
     e = engine(tmp_path, 3)
     decide(e, D1, 100.0)

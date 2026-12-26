@@ -228,7 +228,11 @@ class RiskManager:
             approved = 0.0
         order = abs(approved - current)
         if order == 0 or (approved != 0 and order * price < self.risk.min_notional):
-            why = f"{symbol}: order notional {order * price:.2f} < {self.risk.min_notional}"
+            why = (
+                f"{symbol}: approved target {approved:+.8g} is the current position"
+                if order == 0
+                else f"{symbol}: order notional {order * price:.2f} < {self.risk.min_notional}"
+            )
             return _reject("too_small", why), current
         return RiskDecision(approved=True, qty=order, rule=rule, detail=detail), approved
 

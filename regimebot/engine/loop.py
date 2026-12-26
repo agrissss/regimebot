@@ -305,7 +305,8 @@ class Engine:
         ``signal.ts`` + one decision width (``expired``: the next decision has passed), when there
         is no fill or one under ``risk.min_notional`` (``no_liquidity``), or when the fill price is
         at or beyond the stop (``gapped_through_stop``: the price gapped past it, 1R would not be
-        positive). A target-position order is handled like an entry (``_fill_target``).
+        positive). A target-position order is handled like an entry (``_fill_target``). Both are
+        rounded down to whole ``exchange.qty_steps``; an exit never is.
 
         The order is priced before it is removed: when pricing raises (a crossed quote, a
         non-finite volume), the order stays queued and the exception propagates."""

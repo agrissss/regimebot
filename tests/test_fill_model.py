@@ -125,18 +125,14 @@ def test_entry_is_cut_to_max_participation_and_impact_uses_cut_qty() -> None:
 
 
 def test_a_cut_entry_is_a_whole_number_of_order_steps() -> None:
-    # 5% of 1000 is 50; the largest multiple of 0.7 under it is 71 x 0.7 = 49.7
-    fill = market_fill(
-        SYM, TS, BUY, 80.0, BID, ASK, 100.0, 1000.0, COSTS, cap_participation=True, qty_step=0.7
-    )
-    assert fill is not None and fill.qty == approx(49.7)
-    # 5% of 10 is 0.5: less than one step cannot be ordered
-    assert (
-        market_fill(
-            SYM, TS, BUY, 80.0, BID, ASK, 100.0, 10.0, COSTS, cap_participation=True, qty_step=0.7
+    def fill(volume: float) -> Fill | None:
+        return market_fill(
+            SYM, TS, BUY, 80.0, BID, ASK, 100.0, volume, COSTS, cap_participation=True, qty_step=0.7
         )
-        is None
-    )
+
+    room_for_71_steps, room_for_half_a_step = fill(1000.0), fill(7.0)
+    assert room_for_71_steps is not None and room_for_71_steps.qty == approx(71 * 0.7)
+    assert room_for_half_a_step is None
 
 
 def test_rounding_to_steps_never_loses_a_step_to_float_noise() -> None:

@@ -50,7 +50,9 @@ class ExchangeConfig(_Model):
     symbols: list[str]
     base_timeframe: Timeframe
     decision_timeframe: Timeframe
-    qty_steps: dict[str, Annotated[float, Field(gt=0)]] = Field(default_factory=dict)
+    qty_steps: dict[str, Annotated[float, Field(gt=0, allow_inf_nan=False)]] = Field(
+        default_factory=dict
+    )
 
     @model_validator(mode="after")
     def _qty_steps_cover_the_symbols(self) -> "ExchangeConfig":

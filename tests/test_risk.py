@@ -407,10 +407,30 @@ def test_an_entry_is_rounded_down_to_whole_order_steps(tmp_path: Path) -> None:
     exchange = BASE_CFG.exchange.model_copy(update={"qty_steps": steps})
     cfg = make_cfg(risk_per_trade=0.0001).model_copy(update={"exchange": exchange})
     rm = RiskManager(cfg, tmp_path / "KILL")
-    # risk 1 over a stop 1 away: qty 1 -> 3 steps of 0.3, never 4 (that would risk 1.2)
-    assert approved(rm.evaluate(make_signal(stop=99.0), book(), PLAY, MON)) == ("ok", approx(0.9))
-    # stop 95: qty 0.2 is worth 20 (over min_notional 10) but is less than one step
-    assert rejected(rm.evaluate(make_signal(stop=95.0), book(), PLAY, MON)) == "too_small"
+    sized_at_1, sized_at_a_fifth = make_signal(stop=99.0), make_signal(stop=95.0)
+    assert approved(rm.evaluate(sized_at_1, book(), PLAY, MON)) == ("ok", approx(0.9))
+    assert rejected(rm.evaluate(sized_at_a_fifth, book(), PLAY, MON)) == "too_small"
+
+
+@pytest.mark.parametrize(
+    ("held", "rule", "room"),
+    [
+        ([], "cap_asset", 75.0),
+        ([(ETH, 70.0, 100.0)], "cap_group", 30.0),
+        ([(ETH, 70.0, 100.0), (DOGE, 60.0, 100.0)], "cap_gross", 20.0),
+    ],
+)
+def test_an_entry_cut_by_a_cap_is_still_whole_order_steps(
+    tmp_path: Path, held: list[tuple[str, float, float]], rule: str, room: float
+) -> None:
+    step = 0.7
+    steps = {BTC: step, ETH: step, SOL: step}
+    exchange = BASE_CFG.exchange.model_copy(update={"qty_steps": steps})
+    cfg = make_cfg().model_copy(update={"exchange": exchange})
+    rm = RiskManager(cfg, tmp_path / "KILL")
+    decision = rm.evaluate(make_signal(stop=99.9), book(*held), PLAY, MON)
+    assert approved(decision) == (rule, approx(room // step * step))
+    assert decision.qty < room
 
 
 def test_cap_reduced_below_min_notional_is_too_small(tmp_path: Path) -> None:
