@@ -402,6 +402,17 @@ def test_min_notional_boundary(tmp_path: Path) -> None:
     assert (decision.rule, decision.detail) == ("too_small", "notional 10.00 < 20.0")
 
 
+def test_an_entry_is_rounded_down_to_whole_order_steps(tmp_path: Path) -> None:
+    steps = {BTC: 0.3, ETH: 0.3, SOL: 0.3}
+    exchange = BASE_CFG.exchange.model_copy(update={"qty_steps": steps})
+    cfg = make_cfg(risk_per_trade=0.0001).model_copy(update={"exchange": exchange})
+    rm = RiskManager(cfg, tmp_path / "KILL")
+    # risk 1 over a stop 1 away: qty 1 -> 3 steps of 0.3, never 4 (that would risk 1.2)
+    assert approved(rm.evaluate(make_signal(stop=99.0), book(), PLAY, MON)) == ("ok", approx(0.9))
+    # stop 95: qty 0.2 is worth 20 (over min_notional 10) but is less than one step
+    assert rejected(rm.evaluate(make_signal(stop=95.0), book(), PLAY, MON)) == "too_small"
+
+
 def test_cap_reduced_below_min_notional_is_too_small(tmp_path: Path) -> None:
     # DOGE 1 @ 14995: gross room = 15000 - 14995 = 5 > 0 but < 10
     p = book((DOGE, 1.0, 14_995.0))

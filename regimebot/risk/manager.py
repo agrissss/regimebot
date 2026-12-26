@@ -20,7 +20,7 @@ import structlog
 
 from regimebot.config import AppConfig, PlaybookEntry
 from regimebot.engine.portfolio import Portfolio
-from regimebot.types import RiskDecision, RiskEvent, Signal, Trade, side_sign
+from regimebot.types import RiskDecision, RiskEvent, Signal, Trade, side_sign, whole_steps
 
 log = structlog.get_logger(__name__)
 
@@ -76,6 +76,7 @@ class RiskManager:
 
     def __init__(self, cfg: AppConfig, kill_file: Path) -> None:
         self.risk = cfg.risk
+        self._qty_steps = cfg.exchange.qty_steps
         self.kill_file = kill_file
         self.loss_streak = 0
         self.day_stopped: date | None = None
@@ -149,7 +150,8 @@ class RiskManager:
         equity: float,
         size_mult: float,
     ) -> RiskDecision:
-        """Risk-based qty, reduced to the smallest cap room; ties go to the earlier cap."""
+        """Risk-based qty, reduced to the smallest cap room (ties go to the earlier cap), then
+        rounded down to whole ``exchange.qty_steps``."""
         streak_mult = STREAK_SIZE_MULT if self.loss_streak >= self.risk.streak_half else 1.0
         risk_amount = equity * self.risk.risk_per_trade * size_mult * streak_mult
         qty = risk_amount / abs(signal.entry - signal.stop)
@@ -160,10 +162,13 @@ class RiskManager:
                 detail = f"{label} room {room:.2f} caps risk {risk_amount:.2f}"
         if notional <= 0 and rule != "ok":
             return _reject(rule, f"no {detail}")
-        if notional < self.risk.min_notional:
-            return _reject("too_small", f"notional {notional:.2f} < {self.risk.min_notional}")
         if rule != "ok":
             qty = notional / signal.entry
+        if step := self._qty_steps.get(signal.symbol):
+            qty = whole_steps(qty, step)
+            notional = qty * signal.entry
+        if notional < self.risk.min_notional:
+            return _reject("too_small", f"notional {notional:.2f} < {self.risk.min_notional}")
         return RiskDecision(approved=True, qty=qty, rule=rule, detail=detail)
 
     def evaluate_target(
@@ -185,7 +190,8 @@ class RiskManager:
         asset, group and gross caps leave (rule cap_asset, cap_group or cap_gross; ties go to the
         earlier cap, as in ``evaluate``): the symbol's own position does not count against itself,
         ``pending`` (symbol -> notional that queued orders add) counts like open exposure. A zero
-        target (a close) is never cut. A target worth less than ``risk.min_notional`` becomes
+        target (a close) is never cut. The target is then rounded toward zero to whole
+        ``exchange.qty_steps``. A target worth less than ``risk.min_notional`` becomes
         zero: a position is never left under it, and a close is never too small. Any other order
         under ``risk.min_notional`` is rejected as too_small. The loss-streak rules (day_stopped,
         the streak size cut) do not apply: a target position has no discrete stopped trades.
@@ -216,6 +222,8 @@ class RiskManager:
                 notional, rule = max(room, 0.0), cap_rule
                 detail = f"{symbol}: {label} room {room:.2f} caps target {target:+.8g}"
         approved = target if rule == "ok" else math.copysign(notional / price, target)
+        if step := self._qty_steps.get(symbol):
+            approved = math.copysign(whole_steps(abs(approved), step), approved)
         if abs(approved) * price < self.risk.min_notional:
             approved = 0.0
         order = abs(approved - current)

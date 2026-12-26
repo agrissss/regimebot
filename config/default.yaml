@@ -4,6 +4,7 @@ exchange:
   symbols: ["BTC/USDT:USDT", "ETH/USDT:USDT", "SOL/USDT:USDT"]
   base_timeframe: 1m
   decision_timeframe: 15m
+  qty_steps: {}                # smallest order step per symbol, e.g. {"BTC/USDT:USDT": 0.0001}; empty = any size
 costs:
   taker_fee_bps: 5.0
   maker_fee_bps: 2.0

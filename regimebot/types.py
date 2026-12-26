@@ -3,9 +3,12 @@
 Every timestamp is a timezone-aware UTC datetime; a bar's ``ts`` is its close time.
 """
 
+import math
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
+
+STEP_TOLERANCE = 1e-9
 
 
 class Side(StrEnum):
@@ -151,6 +154,11 @@ def entry_order_side(side: Side) -> OrderSide:
 def exit_order_side(side: Side) -> OrderSide:
     """The order that closes a ``side`` position: SELL for LONG, BUY for SHORT."""
     return OrderSide.SELL if side == Side.LONG else OrderSide.BUY
+
+
+def whole_steps(qty: float, step: float) -> float:
+    """The largest multiple of ``step`` that is at most ``qty`` (both positive or zero)."""
+    return math.floor(qty / step + STEP_TOLERANCE) * step
 
 
 def side_sign(side: Side | str) -> int:

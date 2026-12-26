@@ -50,6 +50,15 @@ class ExchangeConfig(_Model):
     symbols: list[str]
     base_timeframe: Timeframe
     decision_timeframe: Timeframe
+    qty_steps: dict[str, Annotated[float, Field(gt=0)]] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def _qty_steps_cover_the_symbols(self) -> "ExchangeConfig":
+        if self.qty_steps and set(self.qty_steps) != set(self.symbols):
+            raise ValueError(
+                f"exchange.qty_steps must name every symbol and no other: {sorted(self.symbols)}"
+            )
+        return self
 
 
 class CostsConfig(_Model):
@@ -363,11 +372,14 @@ _TREND_DEFAULTS = DailyTrendConfig().model_dump()
 
 def config_json(cfg: AppConfig) -> str:
     """Canonical JSON of the strategy config, without ``database_url`` (it may hold a password
-    and must not change the identity of a run between SQLite and Postgres), without a disabled
+    and must not change the identity of a run between SQLite and Postgres), without an empty
+    ``exchange.qty_steps``, without a disabled
     ``strategies.daily_trend`` at its defaults, and without its fields added later
     (``LATER_TREND_FIELDS``) while they are at their defaults. Configs from before those existed
     keep their hash, and their stored JSON validates back to the same config."""
     exclude: dict[str, Any] = {"database_url": True}
+    if not cfg.exchange.qty_steps:
+        exclude["exchange"] = {"qty_steps": True}
     trend = cfg.strategies.daily_trend
     if trend == DailyTrendConfig():
         exclude["strategies"] = {"daily_trend": True}

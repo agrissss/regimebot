@@ -189,6 +189,20 @@ def test_a_close_is_never_cut_and_an_order_under_min_notional_is_too_small(
     assert (decision.approved, decision.qty, approved) == (True, 70.0, 0.0)
 
 
+def test_a_target_is_rounded_toward_zero_to_whole_order_steps(tmp_path: Path) -> None:
+    cfg = trend_cfg(**{"exchange.symbols": [BTC], "exchange.qty_steps": {BTC: 0.3}})
+    rm, p = risk_and_book(tmp_path, cfg)
+    for target, whole in ((1.0, 0.9), (-1.0, -0.9), (0.9, 0.9), (100.0, 75.0)):  # 75: the cap
+        decision, approved = rm.evaluate_target(BTC, 0.0, target, 100.0, p, D1)
+        assert (approved, decision.qty) == (approx(whole), approx(abs(whole)))
+    # within one step of the position there is nothing to order
+    decision, approved = rm.evaluate_target(BTC, 0.9, 1.1, 100.0, p, D1)
+    assert (decision.rule, approved) == ("too_small", 0.9)
+    # a target under one step closes the position in full
+    decision, approved = rm.evaluate_target(BTC, 0.9, 0.2, 100.0, p, D1)
+    assert (decision.approved, decision.qty, approved) == (True, 0.9, 0.0)
+
+
 def test_the_kill_switch_blocks_a_rebalance_but_the_loss_streak_rules_do_not(
     tmp_path: Path,
 ) -> None:
@@ -252,6 +266,27 @@ def test_the_engine_trades_toward_the_target_only_past_the_band(tmp_path: Path) 
     assert decisions(engine) == [(D1, "ok", 50.0), (D3, "ok", approx(2.0))]
     assert [(f.side, f.qty) for f in engine.log.fills] == [(BUY, 50.0), (BUY, approx(2.0))]
     assert engine.portfolio.positions[BTC].qty == approx(52.0) and engine.log.trades == []
+
+
+def test_every_fill_of_a_small_wallet_is_a_whole_number_of_order_steps(tmp_path: Path) -> None:
+    step = 0.01
+    small = {
+        "exchange.qty_steps": {BTC: step},
+        "backtest.initial_equity": 100.0,
+        "risk.min_notional": 0.5,
+    }
+    w = {D1: {BTC: 0.5}, D2: {BTC: -0.5}, D3: {BTC: 0.0}}
+    engine = make(tmp_path, w, **small)
+    decide(engine, D1, 70.0)  # target 50 / 70 = 0.714
+    fill_at(engine, D1, 70.0, volume=5.13)  # 5% of the bar is 0.2565: cut to 25 steps
+    assert engine.log.fills[-1].qty == approx(0.25)
+    decide(engine, D2, 70.0)
+    fill_at(engine, D2, 70.0, volume=5.13)  # a flip: closes 0.25 and opens a cut 0.25
+    assert engine.portfolio.signed_qty(BTC) == approx(-0.25)
+    decide(engine, D3, 70.0)
+    fill_at(engine, D3, 70.0, volume=0.0)  # a close always fills, and leaves nothing behind
+    assert engine.portfolio.positions == {}
+    assert [f.qty for f in engine.log.fills] == [approx(q) for q in (0.25, 0.5, 0.25)]
 
 
 def test_a_sign_change_is_one_order_through_zero_and_a_zero_target_closes(

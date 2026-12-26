@@ -18,6 +18,7 @@ A backtest flatters a strategy whenever its fills are better than reality. The f
 | Target fills | A target is a resting limit. A touch is not a fill: price must trade through it. If a bar opens beyond the target it still fills at the target price; no price improvement is assumed. Maker fee, no spread, no slippage. |
 | Gap through the stop | An entry whose fill is at or beyond its stop is cancelled (`gapped_through_stop`): the trade would start already stopped out. |
 | Minimum entry | An entry whose filled notional is under `risk.min_notional` (default 10 USDT) is cancelled (`too_small` at sizing, `no_liquidity` at fill time). |
+| Order steps | With `exchange.qty_steps` set, an order that opens or changes a position is rounded down to whole steps, both when it is sized and when the participation cap cuts it. A position smaller than one step is not opened (`too_small`, or `no_liquidity` at fill time). Exits close the whole position. Empty by default: any size fills. |
 | Costs | Taker 5 bps, maker 2 bps, half spread 1 bp (backtest, when no live quote), 2 bps slippage plus 1 bp per 1% of bar volume taken. Funding is charged from stored funding rates. |
 
 Spread and slippage always move the price against the trader.

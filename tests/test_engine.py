@@ -123,6 +123,14 @@ def test_participation_cap_gives_a_partial_entry(tmp_path: Path) -> None:
     assert engine.portfolio.positions[BTC].qty == approx(5.0)
 
 
+def test_a_partial_entry_is_a_whole_number_of_order_steps(tmp_path: Path) -> None:
+    engine = make(tmp_path, Scripted("trend"), overrides={"exchange.qty_steps": {BTC: 0.7}})
+    decide(engine, T1, {BTC: 100.0})
+    engine.fill_queued(BTC, T1, 99.99, 100.01, bar_volume=100.0)
+    (fill,) = engine.log.fills
+    assert fill.qty == approx(4.9)  # 5% of 100 = 5 holds 7 steps of 0.7
+
+
 def test_a_fill_cut_below_the_configured_min_notional_is_cancelled(tmp_path: Path) -> None:
     # the same 5-unit cut fill as above (~500 quote) is dust when risk.min_notional is 600
     engine = make(tmp_path, Scripted("trend"), overrides={"risk.min_notional": 600.0})
