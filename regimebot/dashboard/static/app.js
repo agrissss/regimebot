@@ -420,6 +420,7 @@ async function loadFigures() {
     const key = view.key;
     const data = await getJson(`api/bots/${encodeURIComponent(key)}`);
     if (key === view.key) drawDetail(data);
+    document.body.classList.remove("loading");
     $("problem").hidden = true;
   } catch (error) {
     const lost = error instanceof TypeError;
