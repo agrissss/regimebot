@@ -325,28 +325,42 @@ An order is skipped below 1% of the wallet (rules 1 and 2), below one step, or b
 
 Reported but not scored: how many hours would have hit the bot's permanent 10% drawdown halt. If candidates 1 and 2 both pass, spot is preferred unless its median return is more than 1 point a year lower, because a spot position cannot be liquidated.
 
-**Results** (one run, 2026-12-26, `python research/trend_24_hours.py`; the marks above were committed first, in the commit before this section). Each figure is the range or the median over the 24 decision hours, before tax.
+**Results** (corrected run, 2026-12-26, `python research/trend_24_hours.py`). The marks above were committed before the first run. The review of that run then found mistakes, so the figures here come from a second run with the same rules and marks; "Corrected after the review" lists what changed. Each figure is the range or the median over the 24 decision hours, before tax.
 
-| | 1 Futures trend | 2 Spot trend | 3 Breakout |
-|---|---|---|---|
-| Verdict | **not rejected** | **not rejected** | **rejected** |
-| Return a year, median (range) | +6.3% (+4.7% to +7.4%) | +6.8% (+5.5% to +8.3%) | +6.4% (+5.5% to +7.2%) |
-| Hours that beat cash (+2.05% a year) | 24 | 24 | 24 |
-| Deepest drawdown | 12.7% | 14.4% | 14.4% |
-| Median at doubled costs | +5.9% | +5.5% | |
-| Hours above zero from 2025-04-01 | 24 | 24 | 2 |
-| Median Sharpe ratio | 0.81 | | 0.17 below candidate 1 |
-| Shifted runs beaten at 00:00 | 194 of 200 | | |
-| 100 EUR against 10,000 EUR | | | 0.3 points |
-| Not scored: hours that reach the 10% halt | 7 | 13 | 24 |
+| | 1 Futures trend | 2 Spot trend, signal on euro prices | 2 Spot trend, signal on dollar prices | 3 Breakout |
+|---|---|---|---|---|
+| Verdict | **not rejected** | **not rejected** | **not rejected** | **rejected** |
+| Return a year, median (range) | +6.3% (+4.8% to +7.5%) | +4.7% (+2.7% to +5.5%) | +6.3% (+5.1% to +7.8%) | +6.4% (+5.8% to +7.3%) |
+| Hours that beat cash (+2.05% a year) | 24 | 24 | 24 | 24 |
+| Deepest daily drawdown | 12.6% | 17.6% | 15.1% | 14.1% |
+| Median at doubled costs | +6.0% | +3.2% | +5.0% | |
+| Hours above zero from 2025-04-01 | 24 | 22 | 24 | 3 |
+| Median Sharpe ratio, cash not subtracted | 0.81 | | | 0.16 below candidate 1 |
+| Shifted runs beaten at 00:00 | 194 of 200 | | | |
+| 100 EUR against 10,000 EUR | | | | 0.2 points |
+| Not scored: decision hours that reach the 10% halt | 11 | 24 | 21 | 24 |
+| Not scored: median days that reach the 1.5% daily halt | 12 | 14 | 14 | 33 |
+
+The two halt rows mark the wallet every hour, as the engine does. The drawdown row marks it once a day, as the pass mark says.
+
+**Corrected after the review.**
+
+- *Exchange rate.* The first run used the ECB rate of the decision day, which is published around 16:00 CET. The corrected run uses the rate of the day before. The median of candidate 2 fell from +6.8% to +6.3%.
+- *Spot signal.* The rule says "with euro prices", but the first run took the signal from dollar prices. A bot on a euro market would see euro prices, so that version is now shown first.
+- *Halts.* The first run counted the 10% halt on daily marks: 7 hours for candidate 1 and 13 for candidate 2.
 
 Read with:
 
 - Candidates 1 and 2 are the same signal, so this is one result seen twice. It is the daily trend rule this project already had, sized for a small wallet, and not a new discovery.
+- The candidates were chosen after a search that replayed 199 combinations of rule, size and cost on this same history. The 0.15 in the weights was one of three values tried. BTC, ETH and SOL were picked knowing that they had survived. The pass marks correct for none of this, so expect less than these figures.
 - 00:00 UTC was not a lucky hour: it sits below the median of candidate 1.
-- The replay is simpler than the engine. It has no daily, weekly or drawdown halt, and it fills at the decision price plus a fixed cost.
-- About 6% a year on 100 EUR is 6 EUR, of which about 2 EUR is what cash paid. The volatility of the wallet was about 8% a year, not 15%: the target is divided by the number of coins as if they moved independently, and the rule is often in cash.
-- At 00:00 the new code gives candidate 1 as +5.93% a year. The program used during the search gave +5.92%.
-- By the rule fixed above, spot is preferred over futures. It needs a connection to a cheaper exchange than Kraken, whose 0.80% spot fee cut the return at 00:00 to +3.1% a year in the search's replay.
+- The replay never halts. The engine does: with the default 10% drawdown halt it would have stopped candidate 1 for good at 11 of the 24 hours. It also has a daily and a weekly halt.
+- Orders fill at the decision price plus a fixed cost.
+- Prices and funding are those of Binance USDT perpetuals, for every candidate. Kraken settles funding every hour at its own rates.
+- The spot cost of 0.23% is the 0.20% fee of OKX Europe plus 0.03% for spread and slippage. The spot minimum orders are Kraken's futures steps. No spot exchange's own minimums were replayed, nor a minimum order value.
+- 6% a year on 100 EUR is about 6 EUR. Cash alone would have paid about 2 EUR. The replay pays no interest on idle money.
+- The volatility of the wallet was about 8% a year, not 15%. The target is divided by the number of coins, which reaches 15% only if they move as one, and the rule is often in cash.
 
-Decision: candidate 3 is dropped. Candidate 1 goes to paper trading with 100 EUR, where it can run today. Candidate 2 waits for the owner's choice of exchange.
+**Futures or spot.** The preference rule gives no clear answer. With the signal on dollar prices spot is level with futures and would be preferred. With the signal on euro prices it is more than 1 point behind, and futures would be. Spot is therefore not preferred until an exchange is chosen and its own prices and minimum orders are replayed.
+
+Decision: candidate 3 is dropped. Candidate 1 goes to paper trading with 100 EUR once the order steps (`exchange.qty_steps`) and the wallet configs are merged. That session differs from this replay: it holds dollars instead of euros, its drawdown halt is 20%, and its daily and weekly halts are on. Candidate 2 waits for the owner's choice of exchange.

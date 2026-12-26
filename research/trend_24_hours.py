@@ -30,6 +30,7 @@ BREAKOUT_DAYS = (5, 10, 20, 30, 60, 90, 150, 250, 360)
 YEAR = 365
 SHIFTS = 200
 MIN_SHIFT = 30
+PERMANENT_HALT, DAILY_HALT = 0.10, 0.015
 
 
 @dataclass(frozen=True)
@@ -44,6 +45,16 @@ class Market:
     funding: pd.DataFrame
     eur_usd: np.ndarray
     cash_rate: np.ndarray
+
+    @property
+    def eur(self) -> pd.DataFrame:
+        return self.usd.div(self.eur_usd, axis=0)
+
+
+@dataclass(frozen=True)
+class Replay:
+    balances: pd.Series
+    held: np.ndarray
 
 
 FUTURES, SPOT = Venue(8e-4, spot=False), Venue(23e-4, spot=True)
@@ -76,17 +87,19 @@ def market_at(hour: int, closes: pd.DataFrame, funding: pd.DataFrame, data: Path
     paid = funding.cumsum().reindex(usd.index, method="ffill").diff().fillna(0.0)
     days = usd.index.normalize()
     cash = np.clip(ecb(data / "ecb" / "dfr.csv", days), 0, 2.75) / 100
-    return Market(usd.set_axis(days), paid.set_axis(days), ecb(data / "ecb" / "fx.csv", days), cash)
+    last_published = days - pd.Timedelta(days=1)
+    eur_usd = ecb(data / "ecb" / "fx.csv", last_published)
+    return Market(usd.set_axis(days), paid.set_axis(days), eur_usd, cash)
 
 
-def volatility(usd: pd.DataFrame, days: int) -> pd.DataFrame:
-    return usd.pct_change().rolling(days).std() * np.sqrt(YEAR)
+def volatility(price: pd.DataFrame, days: int) -> pd.DataFrame:
+    return price.pct_change().rolling(days).std() * np.sqrt(YEAR)
 
 
-def trend_weights(usd: pd.DataFrame) -> np.ndarray:
-    signs = [np.sign(usd - usd.rolling(n).mean()) for n in TREND_DAYS]
+def trend_weights(price: pd.DataFrame) -> np.ndarray:
+    signs = [np.sign(price - price.rolling(n).mean()) for n in TREND_DAYS]
     signal = (sum(signs) / len(signs)).clip(lower=0)
-    weights = signal * (0.15 / len(COINS) / volatility(usd, 30)).clip(upper=0.75)
+    weights = signal * (0.15 / len(COINS) / volatility(price, 30)).clip(upper=0.75)
     return capped(weights)
 
 
@@ -128,15 +141,14 @@ def replay(
     weights: np.ndarray,
     venue: Venue,
     wallet: float = 100.0,
-    signal: np.ndarray | None = None,
-) -> pd.Series:
-    """The wallet in EUR after each daily decision. ``signal`` switches the resize rule from 1%
-    of the wallet to 20% off target, or any change of the signal."""
+    resize_on_change_of: np.ndarray | None = None,
+) -> Replay:
     days = market.usd.index
-    price = market.usd.to_numpy() / market.eur_usd[:, None]
+    price = market.eur.to_numpy()
+    signal = resize_on_change_of
     usd, funding = market.usd.to_numpy(), market.funding.to_numpy()
     first, last = days.searchsorted(START), days.searchsorted(END, side="right")
-    held, money, balances = np.zeros(len(COINS)), wallet, []
+    held, money, balances, books = np.zeros(len(COINS)), wallet, [], []
     for t in range(first, last):
         if t > first and not venue.spot:
             moved = usd[t] - usd[t - 1] - usd[t] * funding[t]
@@ -163,7 +175,26 @@ def replay(
             money -= value * venue.cost + (np.sign(gap) * value if venue.spot else 0.0)
             held[k] = 0.0 if closes else held[k] + np.sign(gap) * size
         balances.append(money + (float(held @ price[t]) if venue.spot else 0.0))
-    return pd.Series(balances, index=days[first:last])
+        books.append(held.copy())
+    return Replay(pd.Series(balances, index=days[first:last]), np.array(books))
+
+
+def hourly_balances(run: Replay, market: Market, closes: pd.DataFrame, hour: int) -> pd.Series:
+    decided = run.balances.index + pd.Timedelta(hours=hour)
+    end = decided[-1] + pd.Timedelta(days=1)
+    prices = closes[(closes.index >= decided[0]) & (closes.index < end)]
+    since = decided.searchsorted(prices.index, side="right") - 1
+    first = market.usd.index.searchsorted(run.balances.index[0])
+    at_decision = market.usd.to_numpy()[first + since]
+    moved = ((prices.to_numpy() - at_decision) * run.held[since]).sum(axis=1)
+    return pd.Series(
+        run.balances.to_numpy()[since] + moved / market.eur_usd[first + since], index=prices.index
+    )
+
+
+def days_halted(hourly: pd.Series) -> int:
+    day = hourly.groupby(hourly.index.normalize())
+    return int((day.min() / day.first() - 1 <= -DAILY_HALT).sum())
 
 
 def order_size(size: float, step: float, venue: Venue) -> float:
@@ -186,7 +217,8 @@ def drawdown(balances: pd.Series, wallet: float) -> float:
     return float((1 - path / np.maximum.accumulate(path)).max())
 
 
-def measures(balances: pd.Series, wallet: float = 100.0) -> dict[str, float]:
+def measures(run: Replay, wallet: float = 100.0) -> dict[str, float]:
+    balances = run.balances
     before = balances[balances.index < RECENT].iloc[-1]
     return {
         "year": yearly(balances, wallet),
@@ -194,6 +226,11 @@ def measures(balances: pd.Series, wallet: float = 100.0) -> dict[str, float]:
         "drawdown": drawdown(balances, wallet),
         "recent": float(balances.iloc[-1] / before - 1),
     }
+
+
+def halts(run: Replay, market: Market, closes: pd.DataFrame, hour: int) -> dict[str, float]:
+    hourly = hourly_balances(run, market, closes, hour)
+    return {"hourly_drawdown": drawdown(hourly, 100.0), "days_halted": days_halted(hourly)}
 
 
 def doubled(venue: Venue) -> Venue:
@@ -206,34 +243,38 @@ def one_hour(hour: int, closes: pd.DataFrame, funding: pd.DataFrame, data: Path)
         market.usd.index.searchsorted(START),
         market.usd.index.searchsorted(END, side="right"),
     )
-    trend = trend_weights(market.usd)
+    trend, trend_eur = trend_weights(market.usd), trend_weights(market.eur)
     signal = breakout_signal(market.usd)
     breakout = breakout_weights(market.usd, signal)
     changes = signal.to_numpy()
     cash = float(np.prod(1 + market.cash_rate[first:last] / YEAR) ** (YEAR / (last - first)) - 1)
+    runs = {
+        "futures": replay(market, trend, FUTURES),
+        "spot": replay(market, trend_eur, SPOT),
+        "spot_usd": replay(market, trend, SPOT),
+        "breakout": replay(market, breakout, FUTURES, resize_on_change_of=changes),
+    }
     result = {
         "hour": hour,
         "cash": cash,
-        "futures": measures(replay(market, trend, FUTURES)),
         "futures_2x": measures(replay(market, trend, doubled(FUTURES))),
-        "spot": measures(replay(market, trend, SPOT)),
-        "spot_2x": measures(replay(market, trend, doubled(SPOT))),
-        "breakout": measures(replay(market, breakout, FUTURES, signal=changes)),
+        "spot_2x": measures(replay(market, trend_eur, doubled(SPOT))),
+        "spot_usd_2x": measures(replay(market, trend, doubled(SPOT))),
         "breakout_10k": measures(replay(market, breakout, FUTURES, 1e4, changes), 1e4),
-    }
+    } | {name: measures(run) | halts(run, market, closes, hour) for name, run in runs.items()}
     if hour == 0:
         result["beaten"] = shifted_runs_beaten(market, trend, first, last)
     return result
 
 
 def shifted_runs_beaten(market: Market, weights: np.ndarray, first: int, last: int) -> int:
-    real = replay(market, weights, FUTURES).iloc[-1]
+    real = replay(market, weights, FUTURES).balances.iloc[-1]
     offsets = np.random.default_rng(0).integers(MIN_SHIFT, last - first - MIN_SHIFT, SHIFTS)
     beaten = 0
     for offset in offsets:
         moved = weights.copy()
         moved[first:last] = np.roll(weights[first:last], offset, axis=0)
-        beaten += bool(real > replay(market, moved, FUTURES).iloc[-1])
+        beaten += bool(real > replay(market, moved, FUTURES).balances.iloc[-1])
     return beaten
 
 
@@ -271,6 +312,7 @@ def verdicts(hours: list[dict]) -> dict[str, dict[str, tuple[str, bool]]]:
             "shifted runs beaten": (f"{beaten} of {SHIFTS}", beaten >= 190),
         },
         "spot": common("spot") | doubled_costs("spot_2x"),
+        "spot_usd": common("spot_usd") | doubled_costs("spot_usd_2x"),
         "breakout": common("breakout")
         | {
             "Sharpe above candidate 1": (f"{lead:+.2f}", lead >= 0.1),
@@ -291,18 +333,20 @@ def main() -> None:
     for hour in hours:
         cells = [
             f"{run} {m['year']:+.1%} dd {m['drawdown']:.1%} since 2025-04 {m['recent']:+.1%}"
-            for run in ("futures", "spot", "breakout")
+            for run in ("futures", "spot", "spot_usd", "breakout")
             for m in (hour[run],)
         ]
         print(f"{hour['hour']:02d}:00  " + "  |  ".join(cells))
     for run, marks in verdicts(hours).items():
-        halted = sum(hour[run]["drawdown"] >= 0.10 for hour in hours)
+        halted = sum(hour[run]["hourly_drawdown"] >= PERMANENT_HALT for hour in hours)
+        days = np.median([hour[run]["days_halted"] for hour in hours])
         year = np.median([hour[run]["year"] for hour in hours])
         passed = all(ok for _, ok in marks.values())
         print(f"\n{run}: {'PASS' if passed else 'FAIL'}, median {year:+.1%} a year")
         for name, (value, ok) in marks.items():
             print(f"  {'pass' if ok else 'FAIL'}  {name}: {value}")
-        print(f"  not scored  hours that reach the 10% halt: {halted} of 24")
+        print(f"  not scored  decision hours that reach the 10% halt: {halted} of 24")
+        print(f"  not scored  median days that reach the 1.5% daily halt: {days:.0f}")
 
 
 if __name__ == "__main__":
