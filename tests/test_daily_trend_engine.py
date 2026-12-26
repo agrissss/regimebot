@@ -211,9 +211,16 @@ def test_a_target_cut_by_a_cap_is_still_whole_order_steps(tmp_path: Path) -> Non
 def test_a_target_within_one_step_of_the_position_orders_nothing(tmp_path: Path) -> None:
     cfg = trend_cfg(**{"exchange.symbols": [BTC], "exchange.qty_steps": {BTC: 0.4}})
     rm, p = risk_and_book(tmp_path, cfg)
-    decision, approved = rm.evaluate_target(BTC, 0.8, 1.1, 100.0, p, D1)
-    assert (decision.rule, approved) == ("too_small", 0.8)
-    assert decision.detail == f"{BTC}: approved target +0.8 is the current position"
+    built_in_two_fills = 0.4 + 5 * 0.4
+    assert built_in_two_fills != 6 * 0.4
+    for current, target, text in (
+        (0.8, 1.1, "target +1.1 is approved as +0.8, the current position"),
+        (built_in_two_fills, 2.6, "target +2.6 is approved as +2.4, the current position"),
+        (0.0, 0.3, "target +0.3 is approved as +0, the current position"),
+    ):
+        decision, approved = rm.evaluate_target(BTC, current, target, 100.0, p, D1)
+        assert (decision.rule, approved) == ("too_small", current)
+        assert decision.detail == f"{BTC}: {text}"
 
 
 def test_an_approved_target_under_one_step_closes_the_position_in_full(tmp_path: Path) -> None:
