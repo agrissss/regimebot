@@ -296,3 +296,71 @@ Working an order over the minutes on Kraken (`config/kraken.yaml`, decisions 202
 | 30 | 10,106.98 | +379.90 (+3.80%) | 5.05 | -3.89 | 19 |
 
 One order was cut by the cap (an ETH short on 2026-10-27: 340 of 626 filled at 00:00) and its rest filled at 00:01; the 30-minute window never ran out. The bigger fill is the effect, not a better result: six weeks and nine trades say nothing either way.
+
+## Daily trend with 100 EUR at every hour of the day (criteria set 2026-12-26)
+
+Purpose: the owner will start with 100 EUR. A search of published bots, contests, funds and papers (2026-12-26) found no strategy with a verified live record that this account could copy. It left three candidates to check on stored data. The question is whether each one survives a wallet this small, and whether 00:00 UTC was a lucky hour.
+
+**What was known before the run.** All of this history has been used before, so a pass means "not rejected" and never "proven". The three rules had been replayed at 00:00, 04:00, 08:00, 12:00, 16:00 and 20:00 UTC, so 6 of the 24 hours were already seen. Candidate 3 was close to zero from April 2025 at all six and is expected to fail. Results at different hours are strongly correlated (0.95 or more by month), so "20 of 24" is much weaker evidence than 20 separate tests.
+
+**Rules.** BTC, ETH and SOL, long or in cash, one decision a day.
+
+1. *Futures trend.* Signal: the mean sign of close minus its 20, 50 and 100-day average, never below zero. Weight: signal x 0.15 / 3 / 30-day volatility, at most 0.75 a coin and 1.0 in total. Order steps 0.0001 BTC, 0.001 ETH, 0.01 SOL. Cost 0.08% an order, plus funding. Euro collateral.
+2. *Spot trend.* The same signal and weights with euro prices, minimum orders 0.0001 BTC, 0.001 ETH, 0.01 SOL, cost 0.23% an order, no funding.
+3. *Nine-speed breakout* (Zarattini, Pagani and Barbon, 2025), on futures. Lookbacks 5, 10, 20, 30, 60, 90, 150, 250 and 360 days: long at a new closing high, out at a stop that starts at the middle of the range and only rises. Weight: the mean of the nine x 0.25 / 3 / 90-day volatility, resized only when 20% off target.
+
+An order is skipped below 1% of the wallet (rules 1 and 2), below one step, or below the minimum. Decisions run from 2022-01-01 to 2026-11-21. Prices are Binance perpetual closes at each full hour. "Cash" is the ECB deposit rate, kept between 0% and 2.75%.
+
+**Pass marks.** All must hold. No adjusting and retrying.
+
+| Mark | 1 Futures | 2 Spot | 3 Breakout |
+|---|---|---|---|
+| Hours that beat cash | at least 20 of 24 | at least 20 of 24 | at least 20 of 24 |
+| Median Sharpe ratio | at least 0.5 | | at least 0.1 above candidate 1 |
+| Deepest daily drawdown at any hour | 20% or less | 20% or less | 20% or less |
+| Median return with costs doubled | beats cash | beats cash | |
+| Hours above zero from 2025-04-01 | at least 16 of 24 | at least 16 of 24 | at least 16 of 24 |
+| At 00:00, final balance against 200 runs with the weights shifted in time | beats at least 190 | | |
+| 100 EUR against 10,000 EUR, median return a year | | | within 2 points |
+
+Reported but not scored: how many hours would have hit the bot's permanent 10% drawdown halt. If candidates 1 and 2 both pass, spot is preferred unless its median return is more than 1 point a year lower, because a spot position cannot be liquidated.
+
+**Results** (corrected run, 2026-12-26, `python research/trend_24_hours.py`). The marks above were committed before the first run. The review of that run then found mistakes, so the figures here come from a second run with the same rules and marks; "Corrected after the review" lists what changed. Each figure is the range or the median over the 24 decision hours, before tax.
+
+| | 1 Futures trend | 2 Spot trend, signal on euro prices | 2 Spot trend, signal on dollar prices | 3 Breakout |
+|---|---|---|---|---|
+| Verdict | **not rejected** | **not rejected** | **not rejected** | **rejected** |
+| Return a year, median (range) | +6.3% (+4.8% to +7.5%) | +4.7% (+2.7% to +5.5%) | +6.3% (+5.1% to +7.8%) | +6.4% (+5.8% to +7.3%) |
+| Hours that beat cash (+2.05% a year) | 24 | 24 | 24 | 24 |
+| Deepest daily drawdown | 12.6% | 17.6% | 15.1% | 14.1% |
+| Median at doubled costs | +6.0% | +3.2% | +5.0% | |
+| Hours above zero from 2025-04-01 | 24 | 22 | 24 | 3 |
+| Median Sharpe ratio, cash not subtracted | 0.81 | | | 0.16 below candidate 1 |
+| Shifted runs beaten at 00:00 | 194 of 200 | | | |
+| 100 EUR against 10,000 EUR | | | | 0.2 points |
+| Not scored: decision hours that reach the 10% halt | 11 | 24 | 21 | 24 |
+| Not scored: median days that reach the 1.5% daily halt | 12 | 14 | 14 | 33 |
+
+The two halt rows mark the wallet every hour, as the engine does. The drawdown row marks it once a day, as the pass mark says.
+
+**Corrected after the review.**
+
+- *Exchange rate.* The first run used the ECB rate of the decision day, which is published around 16:00 CET. The corrected run uses the rate of the day before. With the signal on dollar prices, the median of candidate 2 fell from +6.8% to +6.3%.
+- *Spot signal.* The rule says "with euro prices", but the first run took the signal from dollar prices. A bot on a euro market would see euro prices, so that version is now shown first. Its median is +4.7%.
+- *Halts.* The first run counted the 10% halt on daily marks: 7 hours for candidate 1 and 13 for candidate 2.
+
+Read with:
+
+- Candidates 1 and 2 are the same signal, so this is one result seen twice. It is the daily trend rule this project already had, sized for a small wallet, and not a new discovery.
+- The candidates were chosen after a search that replayed more than 199 combinations of rule, size and cost on this same history. The 0.15 in the weights was one of three values tried. BTC, ETH and SOL were picked knowing that they had survived. The pass marks correct for none of this, so expect less than these figures.
+- 00:00 UTC was not a lucky hour: it sits below the median of candidate 1.
+- The replay never halts. The engine does, and its default drawdown halt is permanent. The replayed wallet of candidate 1 falls 10% below its peak at 11 of the 24 hours. The engine's daily and weekly halts would change that path.
+- Orders fill at the decision price plus a fixed cost.
+- Prices and funding are those of Binance USDT perpetuals, for every candidate. Kraken settles funding every hour at its own rates.
+- The spot cost of 0.23% is 0.03% for spread and slippage plus the 0.20% taker fee of OKX Europe for a regular client with a spot-only account ([fee notice](https://www.okx.com/en-eu/help/important-notice-upcoming-spot-fee-adjustment-eea), read 2026-12-26). The spot minimum orders are Kraken's futures steps. No spot exchange's own minimums were replayed, nor a minimum order value.
+- 6% a year on 100 EUR is about 6 EUR. Cash alone would have paid about 2 EUR. The replay pays no interest on idle money.
+- The volatility of the wallet was about 8% a year, not 15%. The target is divided by the number of coins, which reaches 15% only if they move as one, and the rule is often in cash.
+
+**Futures or spot.** The preference rule gives no clear answer. With the signal on dollar prices spot is level with futures and would be preferred. With the signal on euro prices it is more than 1 point behind, and futures would be. That signal also depends on which day's exchange rate is used: at 00:00 the return is +4.2% with the rate of the day before and +5.2% with the rate of the same day. Spot is therefore not preferred until an exchange is chosen and its own prices and minimum orders are replayed.
+
+Decision: candidate 3 is dropped. Candidate 1 goes to paper trading with 100 EUR once the order steps (`exchange.qty_steps`) and the wallet configs are merged. That session differs from this replay: it holds dollars instead of euros, its drawdown halt is 20%, and its daily and weekly halts are on. Candidate 2 waits for the owner's choice of exchange.
