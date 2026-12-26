@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { createFeed } from "../regimebot/dashboard/static/feed.js";
+import { createFigures } from "../regimebot/dashboard/static/figures.js";
 import { applyTrade, createCandles, mergeLive } from "../regimebot/dashboard/static/live.js";
 
 const bar = (time, close, high = close, low = close) => ({ time, open: 10, high, low, close });
@@ -177,4 +178,81 @@ test("trades arrive oldest first", () => {
   net.sockets[0].opens();
   net.sockets[0].says({ channel: "trade", data: [{ trade_id: 3 }, { trade_id: 1 }, { trade_id: 2 }] });
   assert.deepEqual(net.trades, [1, 2, 3]);
+});
+
+function program() {
+  const page = { key: "a", asked: [], lists: [], details: [], problem: null };
+  page.load = createFigures({
+    getJson: (path) =>
+      new Promise((answers, fails) => page.asked.push({ path, answers, fails: () => fails(new Error("down")) })),
+    chosen: () => page.key,
+    onList: (bots) => page.lists.push(bots),
+    onDetail: (detail) => page.details.push(detail.from),
+    onProblem: (message) => (page.problem = message),
+  });
+  page.asks = async () => {
+    page.load();
+    await settled();
+    return page.asked.at(-1);
+  };
+  page.receives = async (request, bots = "bots") => {
+    request.answers({ bots });
+    await settled();
+    return page.asked.at(-1);
+  };
+  return page;
+}
+
+const settled = () => new Promise((done) => setTimeout(done));
+const detail = (key, from) => ({ key, from });
+
+test("details slower than the next poll are still shown", async () => {
+  const page = program();
+  let slow = await page.receives(await page.asks());
+  for (const poll of [1, 2, 3]) {
+    const next = await page.receives(await page.asks());
+    slow.answers(detail("a", poll));
+    await settled();
+    assert.equal(page.details.at(-1), poll);
+    slow = next;
+  }
+});
+
+test("an older answer never replaces a newer one", async () => {
+  const page = program();
+  const first = await page.asks();
+  const second = await page.asks();
+  const secondDetail = await page.receives(second, "new");
+  await page.receives(first, "old");
+  assert.deepEqual(page.lists, ["new"]);
+  const thirdDetail = await page.receives(await page.asks(), "newer");
+  thirdDetail.answers(detail("a", "third"));
+  await settled();
+  secondDetail.answers(detail("a", "second"));
+  await settled();
+  assert.deepEqual(page.details, ["third"]);
+});
+
+test("details of a bot that is no longer chosen are not shown", async () => {
+  const page = program();
+  const request = await page.receives(await page.asks());
+  assert.equal(request.path, "api/bots/a");
+  page.key = "b";
+  request.answers(detail("a", "late"));
+  await settled();
+  assert.deepEqual(page.details, []);
+});
+
+test("a failure is shown until a newer request succeeds", async () => {
+  const page = program();
+  const slow = await page.receives(await page.asks());
+  (await page.asks()).fails();
+  await settled();
+  assert.equal(page.problem, "down");
+  slow.answers(detail("a", 1));
+  await settled();
+  assert.equal(page.problem, "down");
+  (await page.receives(await page.asks())).answers(detail("a", 3));
+  await settled();
+  assert.equal(page.problem, null);
 });

@@ -1,4 +1,5 @@
 import { createFeed } from "./feed.js";
+import { createFigures } from "./figures.js";
 import { createCandles } from "./live.js";
 
 const Charts = window.LightweightCharts;
@@ -7,6 +8,7 @@ const SIZES = { "1m": "1 min", "15m": "15 min", "1h": "1 hour", "4h": "4 hours",
 const POLL_MS = 10_000;
 const CANDLES_MS = 60_000;
 const PING_MS = 10_000;
+const REQUEST_MS = 60_000;
 const CURVE_MARGIN = 0.1;
 const BARS_SHOWN = 120;
 const RECENT_ITEMS = 8;
@@ -74,9 +76,9 @@ function span(seconds) {
 }
 
 async function getJson(path) {
-  const reply = await fetch(path).catch(() => {
+  const reply = await fetch(path, { signal: AbortSignal.timeout(REQUEST_MS) }).catch(() => {
     throw new Error(
-      "The dashboard program has stopped. Start it again with: regimebot dashboard",
+      "The dashboard program is not answering. If it has stopped, start it with: regimebot dashboard.",
     );
   });
   const body = await reply.json();
@@ -341,7 +343,6 @@ function drawBot(bot) {
 }
 
 function drawDetail(bot) {
-  drawBot(bot);
   drawMoney(bot.costs);
   drawActivity(bot.activity);
   $("older").onclick = () => {
@@ -434,33 +435,34 @@ function showCandleProblem(message) {
   }
 }
 
-let started = 0;
-let drawn = 0;
-async function loadFigures() {
-  const turn = ++started;
-  try {
-    const { bots } = await getJson("api/bots");
-    if (turn < drawn) return;
-    drawn = turn;
+let completeAt = 0;
+const loadFigures = createFigures({
+  getJson,
+  chosen: () => view.key,
+  onList(bots) {
     view.bots = bots;
     const bot = bots.find((b) => b.key === view.key) ?? bots[0];
     const changed = view.key !== bot.key || !bot.symbols.includes(view.symbol);
     view.key = bot.key;
     if (!bot.symbols.includes(view.symbol)) view.symbol = bot.symbols[0];
     drawBots();
+    drawBot(bot);
+    document.body.classList.remove("loading");
     if (changed || !candles.bars.length) {
       showChosenBot();
       loadCandles();
     }
-    const data = await getJson(`api/bots/${encodeURIComponent(bot.key)}`);
-    if (turn === drawn && bot.key === view.key) drawDetail(data);
-    document.body.classList.remove("loading");
-    $("problem").hidden = true;
-  } catch (error) {
-    $("problem").textContent = error.message;
-    $("problem").hidden = false;
-  }
-}
+  },
+  onDetail(detail) {
+    completeAt = Date.now() / 1000;
+    drawDetail(detail);
+  },
+  onProblem(message) {
+    const age = completeAt ? ` Last complete update: ${when(completeAt)}.` : "";
+    $("problem").textContent = message ? message + age : "";
+    $("problem").hidden = !message;
+  },
+});
 
 function showChosenBot() {
   const strip = $("bots");

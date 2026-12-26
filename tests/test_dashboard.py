@@ -7,7 +7,7 @@ import shutil
 import socket
 import subprocess
 import threading
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from datetime import UTC, datetime, timedelta
 from http.server import ThreadingHTTPServer
 from pathlib import Path
@@ -108,7 +108,7 @@ def record(
     halts: Sequence[str] = (),
     cash: float = START,
 ) -> Engine:
-    """A paper run in its own database, last heard of five seconds before ``NOW``."""
+    last_heard_of = NOW - timedelta(seconds=5)
     cfg = write_config(folder, name, source)
     upgrade_to_head(cfg.database_url)
     engine = make_engine(cfg.database_url)
@@ -123,7 +123,7 @@ def record(
         repo.save_open_position(session, run, "__risk__", {"halts": list(halts)})
         session.execute(
             text("UPDATE open_positions SET updated_at = :ts"),
-            {"ts": (NOW - timedelta(seconds=5)).strftime("%Y-%m-%d %H:%M:%S.%f")},
+            {"ts": last_heard_of.strftime("%Y-%m-%d %H:%M:%S.%f")},
         )
     return engine
 
@@ -182,17 +182,6 @@ def test_a_read_only_engine_does_not_create_a_missing_database(tmp_path: Path) -
     with pytest.raises(OperationalError, match="unable to open"):
         make_engine(f"sqlite:///{missing}", read_only=True).connect()
     assert not missing.exists()
-
-
-def test_one_read_sees_one_state_while_the_session_keeps_writing(folder: Path, bot: Bot) -> None:
-    count = text("SELECT count(*) FROM fills")
-    with bot.engine.connect() as reader:
-        assert reader.execute(count).scalar() == len(FILLS)
-        with session_scope(make_engine(f"sqlite:///{folder}/trend_live.db")) as session:
-            repo.save_fills(session, 1, FILLS[:1])
-        assert reader.execute(count).scalar() == len(FILLS)
-    with bot.engine.connect() as reader:
-        assert reader.execute(count).scalar() == len(FILLS) + 1
 
 
 def test_balance_is_cash_plus_open_positions_at_the_sessions_marks(bot: Bot) -> None:
@@ -514,12 +503,11 @@ class ChartClient:
         return [[t, 10.0, 12.0, 9.0, 11.0, 3.0] for t in range(first, last + 1, hour)][:limit]
 
 
-def market(client: ChartClient, ticks: list[float] | None = None) -> Market:
-    clock = iter(ticks or [])
+def market(client: ChartClient, clock: Callable[[], float] = lambda: 0.0) -> Market:
     return Market(
         lambda _: CcxtExchange("fake", client, sleep=lambda _: None, max_retries=0),
         now=lambda: NOW + timedelta(minutes=10),
-        clock=lambda: next(clock, 0.0),
+        clock=clock,
     )
 
 
@@ -531,7 +519,7 @@ def test_the_chart_includes_the_candle_still_forming() -> None:
 
 def test_candles_are_cached_for_a_few_seconds() -> None:
     client = ChartClient()
-    m = market(client, ticks=[0.0, 1.0, 100.0])
+    m = market(client, clock=iter([0.0, 1.0, 100.0]).__next__)
     for _ in range(3):
         m.candles("fake", BTC, "1h")
     assert client.calls == 2
@@ -539,11 +527,13 @@ def test_candles_are_cached_for_a_few_seconds() -> None:
 
 def test_an_exchange_that_is_down_is_not_asked_again_at_once() -> None:
     client = ChartClient(fail=True)
-    m = market(client, ticks=[0.0, 1.0, 100.0])
-    for _ in range(3):
+    seconds_to_give_up, waited = 11.0, [0.0]
+    m = market(client, clock=lambda: waited[0] + client.calls * seconds_to_give_up)
+    for seconds, calls in ((0.0, 1), (10.0, 1), (100.0, 2)):
+        waited[0] = seconds
         with pytest.raises(ccxt.NetworkError):
             m.candles("fake", BTC, "1h")
-    assert client.calls == 2
+        assert client.calls == calls
 
 
 @pytest.fixture

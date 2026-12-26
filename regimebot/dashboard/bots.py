@@ -335,13 +335,12 @@ def _skipped_items(
 def _partly_filled(
     cfg: AppConfig, placed: Sequence[Order], symbol: str | None, rule: str, ts: datetime
 ) -> bool:
-    """Whether the daily order that ended at ``ts`` has fills. A symbol has one order per
-    decision; ``expired`` is written at the decision after the order's own."""
     if not cfg.strategies.daily_trend.enabled or rule not in explain.UNFINISHED:
         return False
-    decided = (ts - EPOCH) // DAY - (1 if rule == "expired" else 0)
+    recorded_by_the_next_decision = rule == "expired"
+    decision_day = (ts - EPOCH) // DAY - int(recorded_by_the_next_decision)
     return any(
-        o.symbol == symbol and o.ts <= ts and (o.ts - EPOCH) // DAY == decided for o in placed
+        o.symbol == symbol and o.ts <= ts and (o.ts - EPOCH) // DAY == decision_day for o in placed
     )
 
 

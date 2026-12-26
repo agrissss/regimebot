@@ -43,7 +43,9 @@ class Market:
             asked = self._clock()
             cached = self._cache.get(key)
             if cached is None or asked - cached[0] >= CACHE_SECONDS:
-                cached = self._cache[key] = (asked, self._fetch(exchange_id, symbol, timeframe))
+                answer = self._fetch(exchange_id, symbol, timeframe)
+                failed = isinstance(answer, ccxt.BaseError)
+                cached = self._cache[key] = (self._clock() if failed else asked, answer)
         if isinstance(cached[1], ccxt.BaseError):
             raise cached[1]
         return cached[1]
