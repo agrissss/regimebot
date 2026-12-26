@@ -101,14 +101,14 @@ def detail(bot: Bot, daily: Mapping[str, pd.DataFrame], now: datetime) -> Json:
         trades = repo.load_trades(session, status.run_id)
         events = repo.load_risk_events(session, status.run_id)
         decisions = repo.load_risk_decisions(session, status.run_id)
-        coins = repo.signal_symbols(session, status.run_id)
+        signals = repo.load_signal_stamps(session, status.run_id)
         snapshots = repo.load_equity_snapshots(session, status.run_id)
     checks = _checks(cfg, daily)
     row = _summary(bot, cfg, status, now)
     placed = orders(fills, cfg)
     items = _order_items(cfg, placed, trades, status.positions, checks)
     items += _event_items(cfg, events)
-    items += _skipped_items(cfg, decisions, coins, placed)
+    items += _skipped_items(cfg, decisions, signals, placed)
     items.sort(key=lambda item: item["time"], reverse=True)
     curve = {_seconds(ts): equity for ts, equity, *_ in snapshots}
     if status.last_poll is not None:
@@ -199,6 +199,7 @@ def _load(session: Session) -> tuple[AppConfig, PaperStatus]:
 
 
 def _summary(bot: Bot, cfg: AppConfig, status: PaperStatus, now: datetime) -> Json:
+    state = _state(cfg, status, now)
     start = cfg.backtest.initial_equity
     cash = start if status.cash is None else status.cash
     equity = cash + sum(p.unrealised_pnl(_mark(status, p)) for p in status.positions)
@@ -209,10 +210,10 @@ def _summary(bot: Bot, cfg: AppConfig, status: PaperStatus, now: datetime) -> Js
         "about": explain.about(cfg),
         "symbols": list(cfg.exchange.symbols),
         "started": _seconds(status.started_at),
-        "state": _state(cfg, status, now),
+        "state": state,
         "halt": status.halted_reason and explain.halt(status.halted_reason),
         "last_poll": status.last_poll and _seconds(status.last_poll),
-        "valued": explain.valued(cfg),
+        "valued": explain.valued(cfg, state == "running"),
         "next_check": _seconds(EPOCH + ((now - EPOCH) // width + 1) * width),
         "start": start,
         "equity": equity,
@@ -312,13 +313,13 @@ def _event_items(cfg: AppConfig, events: Sequence[RiskEvent]) -> list[Json]:
 def _skipped_items(
     cfg: AppConfig,
     decisions: Sequence[tuple[int | None, datetime, RiskDecision]],
-    coins: Mapping[int, str],
+    signals: Mapping[int, tuple[str, datetime]],
     placed: Sequence[Order],
 ) -> list[Json]:
     skipped: dict[tuple[datetime, str, str | None], RiskDecision] = {}
     for signal, ts, d in decisions:
         if not d.approved:
-            symbol = _symbol_in(d.detail, cfg) if signal is None else coins.get(signal)
+            symbol = _symbol_in(d.detail, cfg) if signal is None else signals[signal][0]
             skipped[ts, d.rule, symbol] = d
     items = []
     for (ts, rule, symbol), d in skipped.items():
@@ -334,12 +335,14 @@ def _skipped_items(
 def _partly_filled(
     cfg: AppConfig, placed: Sequence[Order], symbol: str | None, rule: str, ts: datetime
 ) -> bool:
-    """Whether the order a daily rule gave up on at ``ts`` has fills. A symbol has one order per
+    """Whether the daily order that ended at ``ts`` has fills. A symbol has one order per
     decision; ``expired`` is written at the decision after the order's own."""
     if not cfg.strategies.daily_trend.enabled or rule not in explain.UNFINISHED:
         return False
     decided = (ts - EPOCH) // DAY - (1 if rule == "expired" else 0)
-    return any(o.symbol == symbol and (o.ts - EPOCH) // DAY == decided for o in placed)
+    return any(
+        o.symbol == symbol and o.ts <= ts and (o.ts - EPOCH) // DAY == decided for o in placed
+    )
 
 
 def _symbol_in(detail: str, cfg: AppConfig) -> str | None:

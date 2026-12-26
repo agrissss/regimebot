@@ -94,6 +94,8 @@ REJECTIONS = {
 UNFINISHED = {
     "no_liquidity": "Too little was being traded to fill all of it in time.",
     "expired": "It had not filled completely before the next check.",
+    "kill_switch": "A safety limit or the emergency stop ended it early.",
+    "cancelled": "The bot stopped or closed everything before it had filled completely.",
 }
 
 
@@ -140,8 +142,10 @@ def about(cfg: AppConfig) -> str:
     )
 
 
-def valued(cfg: AppConfig) -> str:
+def valued(cfg: AppConfig, running: bool) -> str:
     """When the session's balance moves: see ``Engine._check_hour`` and ``Engine.on_decision``."""
+    if not running:
+        return "The last balance it saved"
     hourly = cfg.strategies.daily_trend.enabled
     every = "every hour" if hourly else EVERY[cfg.exchange.decision_timeframe]
     return f"Balance updated {every} and after each trade"

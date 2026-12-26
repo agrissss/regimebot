@@ -11,7 +11,7 @@ from collections.abc import Iterator, Sequence
 from datetime import UTC, datetime, timedelta
 from http.server import ThreadingHTTPServer
 from pathlib import Path
-from typing import Any
+from typing import Any, get_args
 
 import ccxt
 import pandas as pd
@@ -23,7 +23,7 @@ from sqlalchemy.exc import OperationalError
 from typer.testing import CliRunner
 
 from regimebot import cli
-from regimebot.config import AppConfig, load_config
+from regimebot.config import AppConfig, Timeframe, load_config
 from regimebot.dashboard import explain
 from regimebot.dashboard.bots import Bot, chart, detail, find_bots, orders, summary
 from regimebot.dashboard.market import CHART_BARS, Market
@@ -32,6 +32,7 @@ from regimebot.data.exchange import CcxtExchange
 from regimebot.db import repo
 from regimebot.db.session import make_engine, session_scope, upgrade_to_head
 from regimebot.engine.portfolio import Position
+from regimebot.risk.manager import HALT_SEVERITY
 from regimebot.types import (
     Bar,
     ExitReason,
@@ -247,6 +248,12 @@ def test_a_halt_is_shown_beside_the_run_state(tmp_path: Path, kind: str, label: 
     assert (s["state"], s["halt"]["label"]) == ("running", label)
     late = summary(find_bots(tmp_path)["halted"], NOW + DAY)
     assert (late["state"], late["halt"]["label"]) == ("not_responding", label)
+    assert late["valued"] == "The last balance it saved"
+
+
+def test_every_halt_and_check_interval_has_words() -> None:
+    assert set(HALT_SEVERITY) == set(explain.HALTS) <= set(explain.EVENTS)
+    assert set(get_args(Timeframe)) == set(explain.EVERY)
 
 
 def btc(k: float, side: OrderSide, qty: float, price: float = 50_000.0) -> Fill:
@@ -352,6 +359,8 @@ def test_skipped_and_unfinished_orders_name_their_coin(folder: Path, bot: Bot) -
         (None, D0 + timedelta(minutes=30), gave_up("no_liquidity", ETH)),
         (None, D0 + 2 * DAY, gave_up("expired", ETH)),
         (None, D0 + 2 * DAY, gave_up("expired", BTC)),
+        (None, D0 + DAY + timedelta(minutes=5), gave_up("kill_switch", ETH)),
+        (None, D0 + 2 * DAY + timedelta(seconds=10), gave_up("cancelled", BTC)),
     ]
     with session_scope(make_engine(f"sqlite:///{folder}/trend_live.db")) as session:
         repo.save_risk_decisions(session, 1, rows)
@@ -361,6 +370,11 @@ def test_skipped_and_unfinished_orders_name_their_coin(folder: Path, bot: Bot) -
         ("Skipped an order: ETH", "Too little was being traded to fill the order."),
         ("Did not finish an order: ETH", "It had not filled completely before the next check."),
         ("Skipped an order: BTC", "The signal was too old by the time it could trade."),
+        ("Did not finish an order: ETH", "A safety limit or the emergency stop ended it early."),
+        (
+            "Skipped an order: BTC",
+            "The bot stopped or closed everything before the order could trade.",
+        ),
     }
 
 
