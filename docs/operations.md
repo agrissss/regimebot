@@ -262,7 +262,7 @@ Working an order over several minutes: `strategies.daily_trend.fill_minutes` (de
 
 ## Parallel paper sessions
 
-Rule sets paper-trade side by side on Kraken Futures public data so they can be compared. Each config has its own SQLite database (one file per session, because two sessions writing one SQLite file fail with "database is locked") and its own log. Each starts from 10,000 with the default risk limits. The first four have run since 2026-11-23; the six daily rules below them were added on 2026-11-24 (same symbols, costs and risk limits as `config/kraken.yaml`, and `fill_minutes: 30`: see "On Kraken data").
+Rule sets paper-trade side by side on Kraken Futures public data so they can be compared. Each config has its own SQLite database (one file per session, because two sessions writing one SQLite file fail with "database is locked") and its own log. The first ten start from 10,000 USD with the default risk limits; the eight under "The 100 EUR sessions" start from 106.95 USD. The first four have run since 2026-11-23; the six daily rules below them were added on 2026-11-24 (same symbols, costs and risk limits as `config/kraken.yaml`, and `fill_minutes: 30`: see "On Kraken data").
 
 | Config | Rule set | Database | Log | Run id |
 |---|---|---|---|---|
@@ -288,17 +288,63 @@ scripts/paper_all.sh status   # paper status for each, with its process id; exit
 
 `start` launches each missing session like a single one (a config whose database is not set up yet, see below, is skipped with a message, so the script stays safe to re-run): `REGIMEBOT_CONFIG=config/<name>.yaml nohup caffeinate -i .venv/bin/regimebot paper run --resume latest >> data/paper_<name>.log 2>&1 &`. It recognises a running session by the `REGIMEBOT_CONFIG` value in the process environment, so start sessions with the script or with exactly that value. Set the same `REGIMEBOT_CONFIG` for every other command about a session (`paper status`, `paper end`, `report`). A backtest with one of these configs writes to that session's database, so run it while the session is stopped.
 
+### The 100 EUR sessions
+
+Eight more sessions paper-trade with 100 EUR instead of 10,000 USD. Seven run the daily rules above that differ in what they trade. The eighth is the candidate described below the table. They answer one question: does a rule still work when Kraken's smallest order is a large part of the wallet?
+
+Each of the seven extends its 10,000 USD twin and changes three things:
+
+| Setting | Value | Why |
+|---|---|---|
+| `backtest.initial_equity` | 106.95 | 100 EUR in USD at the rate of 2026-12-26 |
+| `exchange.qty_steps` | 0.0001 BTC, 0.001 ETH, 0.01 SOL | Kraken Futures order steps, worth about 5, 1.6 and 0.6 USD on 2026-12-26 |
+| `risk.min_notional` | 0.5 | The default of 10 is more than most orders of a wallet this size, so the rules would hardly trade |
+
+The simulation holds dollars throughout. It does not charge for changing euros into dollars or back.
+
+A coin whose share is smaller than one order step is not held. On 2026-12-26 the largest Bitcoin position the seven could want was about 3 USD, and one step was about 5 USD, so none of them could hold Bitcoin. The share grows when Bitcoin gets calmer. The candidate could want about 6 USD, which is one step.
+
+| Config | Twin | Placeholder run id |
+|---|---|---|
+| `wallet100_trend` | `kraken` | 10000 |
+| `wallet100_trend_fast` | `kraken_trend_fast` | 11000 |
+| `wallet100_trend_slow` | `kraken_trend_slow` | 12000 |
+| `wallet100_trend_longflat` | `kraken_trend_longflat` | 13000 |
+| `wallet100_donchian` | `kraken_donchian` | 14000 |
+| `wallet100_momentum` | `kraken_momentum` | 15000 |
+| `wallet100_hold` | `kraken_hold` | 16000 |
+| `wallet100_candidate` | `wallet100_trend_longflat` | 17000 |
+
+`wallet100_candidate` is the futures rule that was not rejected in docs/research-protocol.md, "Daily trend with 100 EUR at every hour of the day". It differs from `wallet100_trend_longflat` in `target_vol` (0.15 instead of 0.08) and in its permanent drawdown halt (20% instead of 10%). The halt is wider because the replayed wallet fell 10% below its peak at 11 of the 24 decision hours, and that halt is permanent. 20% is the deepest drawdown that test allowed.
+
+Set up their databases once, before `scripts/paper_all.sh start`. The loop copies the stored candles from a running session, so the eight sessions do not each download 110 to 230 days of history from Kraken:
+
+```bash
+for row in trend:10000:kraken_trend_ls_fill trend_fast:11000:kraken_trend_fast \
+           trend_slow:12000:kraken_trend_slow trend_longflat:13000:kraken_trend_longflat \
+           donchian:14000:kraken_donchian momentum:15000:kraken_momentum \
+           hold:16000:kraken_hold candidate:17000:kraken_trend_longflat; do
+  IFS=: read -r name id source <<< "$row"
+  REGIMEBOT_CONFIG=config/wallet100_$name.yaml .venv/bin/regimebot db upgrade
+  sqlite3 data/paper_wallet100_$name.db "ATTACH 'file:data/paper_$source.db?mode=rw' AS source; BEGIN;
+    INSERT INTO runs (id, mode, config_hash, config_json, git_sha, started_at, ended_at, note) VALUES ($id, 'reserved', '', '{}', '', datetime('now'), datetime('now'), 'run id offset: paper run locks are shared across databases');
+    INSERT INTO candles SELECT * FROM source.candles; COMMIT"
+done
+```
+
+Each database is filled in one transaction. A repeated run changes nothing in a database that is already set up: it stops with `UNIQUE constraint failed: runs.id`.
+
 Two things are shared by every session, whatever the config, because the paper code keys them to the repository rather than to the database:
 
 - **The kill file.** `regimebot kill` creates `<repo>/data/KILL`, which halts and flattens every running session, run 31 included; each halted run then needs its own `regimebot paper clear-halt RUN_ID` under its own config. To stop one session, send it SIGTERM instead: `kill <pid>`, with the pid from `scripts/paper_all.sh status`. It stops cleanly and `start` resumes it.
-- **The run locks.** A run's lock is `data/paper_run_<id>.lock` and run ids are numbered per database, so two running sessions with the same run id block each other (the second refuses to start, "already running"). Each new database therefore holds one placeholder row in `runs` (mode `reserved`, ids 1000, 2000 and 3000), and its runs are numbered after it.
+- **The run locks.** A run's lock is `data/paper_run_<id>.lock` and run ids are numbered per database, so two running sessions with the same run id block each other (the second refuses to start, "already running"). Each new database therefore holds one placeholder row in `runs` (mode `reserved`, with its own thousand: 1000 to 17000 so far), and its runs are numbered after it.
 
-Adding another session: copy a config, give it its own `database_url`, add its name to `CONFIGS` in `scripts/paper_all.sh`, then once:
+Adding another session: write a config that `extends` an existing one and changes what differs, give it its own `database_url`, add its name to `CONFIGS` in `scripts/paper_all.sh`, pick a run id at least 1000 above every id in use, then once:
 
 ```bash
 export REGIMEBOT_CONFIG=config/<name>.yaml
 .venv/bin/regimebot db upgrade
-sqlite3 data/paper_<name>.db "INSERT INTO runs (id, mode, config_hash, config_json, git_sha, started_at, ended_at, note) VALUES (4000, 'reserved', '', '{}', '', datetime('now'), datetime('now'), 'run id offset: paper run locks are shared across databases')"
+sqlite3 data/paper_<name>.db "INSERT INTO runs (id, mode, config_hash, config_json, git_sha, started_at, ended_at, note) VALUES (<id>, 'reserved', '', '{}', '', datetime('now'), datetime('now'), 'run id offset: paper run locks are shared across databases')"
 .venv/bin/regimebot data download --start 2026-06-01 --end "$(date -u +%Y-%m-%dT%H:%M:%S+00:00)"   # optional
 ```
 

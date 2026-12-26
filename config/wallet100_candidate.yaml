@@ -1,0 +1,8 @@
+extends: wallet100_trend_longflat.yaml
+database_url: sqlite:///data/paper_wallet100_candidate.db
+strategies:
+  daily_trend:
+    target_vol: 0.15
+risk:
+  max_gross_leverage: 1.0
+  max_drawdown: 0.20

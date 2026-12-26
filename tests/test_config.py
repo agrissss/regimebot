@@ -26,6 +26,8 @@ from regimebot.types import (
     side_sign,
 )
 
+KRAKEN_STEPS = {"BTC/USD:USD": 0.0001, "ETH/USD:USD": 0.001, "SOL/USD:USD": 0.01}
+
 
 @pytest.fixture(autouse=True)
 def _no_database_url(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -266,6 +268,60 @@ def test_with_overrides_copies_validates_and_keeps_original() -> None:
         with_overrides(cfg, {"risk.nope": 1})
     with pytest.raises(ValueError):
         with_overrides(cfg, {"risk.max_gross_leverage": 1.6})
+
+
+def test_a_config_can_extend_another_and_change_only_some_keys(tmp_path: Path) -> None:
+    child = tmp_path / "child.yaml"
+    child.write_text(f"extends: {DEFAULT_CONFIG_PATH}\nrisk:\n  min_notional: 0.5\n")
+    grandchild = tmp_path / "grandchild.yaml"
+    grandchild.write_text("extends: child.yaml\nbacktest: {initial_equity: 100.0}\n")
+    assert load_config(child) == load_config(overrides={"risk.min_notional": 0.5})
+    assert load_config(grandchild) == load_config(
+        overrides={"risk.min_notional": 0.5, "backtest.initial_equity": 100.0}
+    )
+    child.write_text(f"extends: {DEFAULT_CONFIG_PATH}\nrisk:\n  min_notionl: 0.5\n")
+    with pytest.raises(ValidationError, match="min_notionl"):
+        load_config(child)
+
+
+def test_a_wallet100_session_differs_from_its_big_twin_only_in_money() -> None:
+    folder = DEFAULT_CONFIG_PATH.parent
+    paths = sorted(set(folder.glob("wallet100_*.yaml")) - {folder / "wallet100_candidate.yaml"})
+    assert len(paths) == 7
+    for path in paths:
+        small = load_config(path)
+        twin = load_config(path.with_name(yaml.safe_load(path.read_text())["extends"]))
+        assert small.backtest.initial_equity == 106.95
+        assert small == with_overrides(
+            twin,
+            {
+                "database_url": f"sqlite:///data/paper_{path.stem}.db",
+                "exchange.qty_steps": KRAKEN_STEPS,
+                "risk.min_notional": 0.5,
+                "backtest.initial_equity": 106.95,
+            },
+        )
+
+
+def test_the_candidate_is_the_small_long_or_cash_session_with_bigger_positions() -> None:
+    folder = DEFAULT_CONFIG_PATH.parent
+    assert load_config(folder / "wallet100_candidate.yaml") == with_overrides(
+        load_config(folder / "wallet100_trend_longflat.yaml"),
+        {
+            "database_url": "sqlite:///data/paper_wallet100_candidate.db",
+            "strategies.daily_trend.target_vol": 0.15,
+            "risk.max_gross_leverage": 1.0,
+            "risk.max_drawdown": 0.20,
+        },
+    )
+
+
+def test_the_start_script_lists_every_session_config() -> None:
+    script = (DEFAULT_CONFIG_PATH.parents[1] / "scripts" / "paper_all.sh").read_text()
+    listed = script.split('CONFIGS="')[1].split('"')[0].split()
+    files = {p.stem for p in DEFAULT_CONFIG_PATH.parent.glob("*.yaml")}
+    assert len(listed) == len(set(listed)) == 18
+    assert set(listed) == {n for n in files if n.startswith(("kraken", "wallet100_"))}
 
 
 def test_every_config_file_loads_and_each_kraken_session_has_its_own_database() -> None:

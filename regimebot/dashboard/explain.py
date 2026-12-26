@@ -10,6 +10,8 @@ from regimebot.strategy.daily_trend import SIGNALS
 from regimebot.types import ExitReason, Regime, RiskDecision, RiskEvent
 
 FAST_DAYS, SLOW_DAYS = 50, 200
+USUAL_TARGET_VOL = 0.08
+SMALL_WALLET = 1_000
 
 EVERY = {
     "1m": "every minute",
@@ -105,6 +107,11 @@ def coin(symbol: str) -> str:
 
 def title(cfg: AppConfig) -> str:
     """A short name that tells the configured sessions apart."""
+    small = cfg.backtest.initial_equity < SMALL_WALLET
+    return f"{_rule_name(cfg)}, small wallet" if small else _rule_name(cfg)
+
+
+def _rule_name(cfg: AppConfig) -> str:
     trend = cfg.strategies.daily_trend
     if not trend.enabled:
         name = "Mixed signals" if len(_setups(cfg)) > 1 else "Breakout"
@@ -118,7 +125,8 @@ def title(cfg: AppConfig) -> str:
     if max(trend.lookbacks) >= SLOW_DAYS:
         return "Slow trend"
     if trend.mode == "long_flat":
-        return "Trend, buy only"
+        larger = trend.target_vol > USUAL_TARGET_VOL
+        return "Trend, buy only, larger trades" if larger else "Trend, buy only"
     return "Trend, split orders" if trend.fill_minutes > 1 else "Trend"
 
 
@@ -128,8 +136,16 @@ def about(cfg: AppConfig) -> str:
     if not trend.enabled:
         found = _any_of([SETUPS[name] for name in _setups(cfg)])
         return f"Looks for {found}. Every trade has a safety stop and a profit target."
+    too_small = (
+        " Leaves out a coin when its share is below the exchange's smallest order."
+        if cfg.exchange.qty_steps
+        else ""
+    )
     if trend.signal == "hold":
-        return "Always holds every coin, and holds less of a coin when its price swings more."
+        return (
+            "Always holds every coin, and holds less of a coin when its price swings more."
+            + too_small
+        )
     days = _days(trend.lookbacks)
     rule = {
         "sma": f"Checks whether the price is above its average over {days} days.",
@@ -139,6 +155,7 @@ def about(cfg: AppConfig) -> str:
     falls = "bets on a fall" if trend.mode == "long_short" else "holds nothing"
     return (
         f"{rule} Buys when most checks point up, {falls} when most point down. Decides once a day."
+        f"{too_small}"
     )
 
 

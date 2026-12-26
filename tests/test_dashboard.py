@@ -402,6 +402,16 @@ def test_about_says_how_a_bot_decides(config: str, words: str) -> None:
     assert explain.about(load_config(CONFIGS / f"{config}.yaml")) == words
 
 
+@pytest.mark.parametrize("rule", ["hold", "trend"])
+def test_a_small_wallet_says_that_it_leaves_out_coins_it_cannot_afford(rule: str) -> None:
+    big = {"hold": "kraken_hold", "trend": "kraken"}[rule]
+    small_words = explain.about(load_config(CONFIGS / f"wallet100_{rule}.yaml"))
+    assert small_words == (
+        explain.about(load_config(CONFIGS / f"{big}.yaml"))
+        + " Leaves out a coin when its share is below the exchange's smallest order."
+    )
+
+
 def test_activity_names_each_order_once_newest_first_with_its_reason(bot: Bot) -> None:
     items = detail(bot, RISING, NOW)["activity"]
     assert [i["title"] for i in items] == [
@@ -452,15 +462,19 @@ def test_a_trade_older_than_the_chart_is_not_marked(bot: Bot) -> None:
     assert [m["side"] for m in view["markers"]] == ["sell"]
 
 
-def test_titles_tell_the_ten_sessions_apart() -> None:
+def test_titles_tell_the_sessions_apart() -> None:
     names = [
         "kraken", "kraken_trend_longflat", "kraken_playbook_15m", "kraken_breakout_1h",
         "kraken_trend_ls_fill", "kraken_trend_fast", "kraken_trend_slow", "kraken_donchian",
         "kraken_momentum", "kraken_hold",
     ]  # fmt: skip
-    titles = [explain.title(load_config(CONFIGS / f"{n}.yaml")) for n in names]
-    assert len(set(titles)) == len(names)
-    assert titles[0] == "Trend"
+    names += sorted(path.stem for path in CONFIGS.glob("wallet100_*.yaml"))
+    titles = {n: explain.title(load_config(CONFIGS / f"{n}.yaml")) for n in names}
+    assert len(set(titles.values())) == len(names) == 18
+    assert titles["kraken"] == "Trend"
+    assert titles["wallet100_trend"] == "Trend, small wallet"
+    assert titles["wallet100_trend_longflat"] == "Trend, buy only, small wallet"
+    assert titles["wallet100_candidate"] == "Trend, buy only, larger trades, small wallet"
 
 
 def test_events_are_put_in_plain_words() -> None:
