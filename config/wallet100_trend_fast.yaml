@@ -5,4 +5,4 @@ exchange:
 risk:
   min_notional: 0.5
 backtest:
-  initial_equity: 106.95       # 100 EUR in USD on 2026-12-26
+  initial_equity: 106.95

@@ -10,6 +10,8 @@ from regimebot.strategy.daily_trend import SIGNALS
 from regimebot.types import ExitReason, Regime, RiskDecision, RiskEvent
 
 FAST_DAYS, SLOW_DAYS = 50, 200
+USUAL_TARGET_VOL = 0.08
+SMALL_WALLET = 1_000
 
 EVERY = {
     "1m": "every minute",
@@ -105,6 +107,11 @@ def coin(symbol: str) -> str:
 
 def title(cfg: AppConfig) -> str:
     """A short name that tells the configured sessions apart."""
+    small = cfg.backtest.initial_equity < SMALL_WALLET
+    return f"{_rule_name(cfg)}, small wallet" if small else _rule_name(cfg)
+
+
+def _rule_name(cfg: AppConfig) -> str:
     trend = cfg.strategies.daily_trend
     if not trend.enabled:
         name = "Mixed signals" if len(_setups(cfg)) > 1 else "Breakout"
@@ -118,7 +125,8 @@ def title(cfg: AppConfig) -> str:
     if max(trend.lookbacks) >= SLOW_DAYS:
         return "Slow trend"
     if trend.mode == "long_flat":
-        return "Trend, buy only"
+        larger = trend.target_vol > USUAL_TARGET_VOL
+        return "Trend, buy only, larger trades" if larger else "Trend, buy only"
     return "Trend, split orders" if trend.fill_minutes > 1 else "Trend"
 
 

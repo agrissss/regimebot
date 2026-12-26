@@ -315,7 +315,22 @@ The simulation holds dollars throughout. It does not charge for changing euros i
 
 `wallet100_candidate` is the futures rule that was not rejected in docs/research-protocol.md, "Daily trend with 100 EUR at every hour of the day". It differs from `wallet100_trend_longflat` in `target_vol` (0.15 instead of 0.08) and in its permanent drawdown halt (20% instead of 10%). In the engine, started on 2021-01-01, the 10% halt ended the run on 2022-11-08 at +4.45%. With 20% the run reached +44.37% by 2026-11-21, with a largest drawdown of 10.27%. Started on 2022-01-01, neither halt was reached and both ended at +29.38%.
 
-Set up their databases as described under "Adding another session", with the ids above.
+Set up their databases once, before `scripts/paper_all.sh start`. The loop copies the stored candles from a running session, so the eight sessions do not each download 110 to 230 days of history from Kraken:
+
+```bash
+for row in trend:10000:kraken_trend_ls_fill trend_fast:11000:kraken_trend_fast \
+           trend_slow:12000:kraken_trend_slow trend_longflat:13000:kraken_trend_longflat \
+           donchian:14000:kraken_donchian momentum:15000:kraken_momentum \
+           hold:16000:kraken_hold candidate:17000:kraken_trend_longflat; do
+  IFS=: read -r name id source <<< "$row"
+  REGIMEBOT_CONFIG=config/wallet100_$name.yaml .venv/bin/regimebot db upgrade
+  sqlite3 data/paper_wallet100_$name.db "ATTACH 'file:data/paper_$source.db?mode=rw' AS source; BEGIN;
+    INSERT INTO runs (id, mode, config_hash, config_json, git_sha, started_at, ended_at, note) VALUES ($id, 'reserved', '', '{}', '', datetime('now'), datetime('now'), 'run id offset: paper run locks are shared across databases');
+    INSERT INTO candles SELECT * FROM source.candles; COMMIT"
+done
+```
+
+Each database is filled in one transaction. A repeated run changes nothing in a database that is already set up: it stops with `UNIQUE constraint failed: runs.id`.
 
 Two things are shared by every session, whatever the config, because the paper code keys them to the repository rather than to the database:
 
