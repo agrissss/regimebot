@@ -260,6 +260,7 @@ nav button[aria-current="true"] .down::before {
   border-block: 1px solid var(--line);
 }
 .chart {
+  isolation: isolate;
   height: clamp(22rem, 58vh, 42rem);
 }
 .chart.small {
@@ -275,8 +276,19 @@ nav button[aria-current="true"] .down::before {
   background: var(--surface);
   text-align: center;
 }
-.chart-note:empty {
+.chart-note:empty,
+.chart-age:empty,
+.feed:empty {
   display: none;
+}
+.chart-age {
+  margin-top: 0.75rem;
+  color: var(--warn);
+  font-weight: 600;
+}
+.waiting .money,
+.waiting .columns {
+  visibility: hidden;
 }
 .money {
   display: grid;

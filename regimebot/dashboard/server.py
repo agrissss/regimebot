@@ -26,6 +26,7 @@ STATIC = {
     "index.html": "text/html; charset=utf-8",
     "app.css": "text/css; charset=utf-8",
     "app.js": "text/javascript; charset=utf-8",
+    "feed.js": "text/javascript; charset=utf-8",
     "live.js": "text/javascript; charset=utf-8",
     "lightweight-charts.js": "text/javascript; charset=utf-8",
     "lightweight-charts.LICENSE": "text/plain; charset=utf-8",

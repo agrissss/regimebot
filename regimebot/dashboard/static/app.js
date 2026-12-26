@@ -1,13 +1,13 @@
-import { applyTrade, mergeLive } from "./live.js";
+import { createFeed } from "./feed.js";
+import { createCandles } from "./live.js";
 
 const Charts = window.LightweightCharts;
 const FEED = "wss://uws.kraken.com/v2/public";
 const SIZES = { "1m": "1 min", "15m": "15 min", "1h": "1 hour", "4h": "4 hours", "1d": "1 day" };
 const POLL_MS = 10_000;
 const CANDLES_MS = 60_000;
-const PING_MS = 30_000;
-const QUIET_MS = 15_000;
-const RETRY_MAX_MS = 30_000;
+const PING_MS = 10_000;
+const CURVE_MARGIN = 0.1;
 const BARS_SHOWN = 120;
 const RECENT_ITEMS = 8;
 const STATES = {
@@ -15,6 +15,11 @@ const STATES = {
   stopped: "Stopped",
   ended: "Finished",
   not_responding: "Not responding",
+};
+const FEED_TEXT = {
+  live: "Live prices",
+  waiting: "Waiting for live prices",
+  none: "Prices update every minute",
 };
 
 const $ = (id) => document.getElementById(id);
@@ -24,11 +29,9 @@ const view = {
   key: remembered.get("bot"),
   symbol: remembered.get("coin"),
   size: SIZES[remembered.get("size")] ? remembered.get("size") : "1h",
-  candles: [],
-  seconds: 3600,
-  product: null,
   older: false,
 };
+const candles = createCandles();
 
 function make(tag, props = {}, ...children) {
   const node = Object.assign(document.createElement(tag), props);
@@ -71,7 +74,11 @@ function span(seconds) {
 }
 
 async function getJson(path) {
-  const reply = await fetch(path);
+  const reply = await fetch(path).catch(() => {
+    throw new Error(
+      "The dashboard program has stopped. Start it again with: regimebot dashboard",
+    );
+  });
   const body = await reply.json();
   if (!reply.ok) throw new Error(body.error);
   return body;
@@ -157,7 +164,7 @@ function remember() {
 }
 
 function drawPrice() {
-  const last = view.candles.at(-1);
+  const last = candles.bars.at(-1);
   $("price-title").textContent = last
     ? `${coinOf(view.symbol)} $${price(last.close)}`
     : coinOf(view.symbol ?? "");
@@ -174,7 +181,7 @@ function drawBots() {
       list.append(make("li", {}, button));
     }
     button.setAttribute("aria-current", String(bot.key === view.key));
-    const bad = bot.state !== "running" || Boolean(bot.paused);
+    const running = bot.state === "running";
     button.replaceChildren(
       make("span", { className: "name", textContent: bot.title }),
       make("span", {
@@ -182,8 +189,8 @@ function drawBots() {
         textContent: percent(bot.result / bot.start),
       }),
       make("span", {
-        className: bad ? "status bad" : "status",
-        textContent: bot.paused ? "Paused by its safety limit" : STATES[bot.state],
+        className: running && !bot.halt ? "status" : "status bad",
+        textContent: (running && bot.halt?.label) || STATES[bot.state],
       }),
     );
   }
@@ -196,12 +203,12 @@ function drawBots() {
 
 function stateText(bot) {
   const now = Date.now() / 1000;
-  if (bot.paused) return bot.paused;
   if (bot.state === "running") {
-    return `Running since ${when(bot.started)}. Next check in ${span(bot.next_check - now)}.`;
+    if (bot.halt) return bot.halt.text;
+    return `Running. Started ${when(bot.started)}. Next check in ${span(bot.next_check - now)}.`;
   }
   const seen = bot.last_poll ? ` Last seen ${when(bot.last_poll)}.` : "";
-  return `${STATES[bot.state]}.${seen}`;
+  return `${STATES[bot.state]}.${seen}${bot.halt ? ` ${bot.halt.text}` : ""}`;
 }
 
 function drawChoices(id, options, chosen, pick) {
@@ -280,7 +287,7 @@ function drawHoldings(positions) {
     $("holdings").replaceChildren(make("p", { textContent: "Nothing at the moment." }));
     return;
   }
-  const head = ["Coin", "Profit", "Worth", "Entry", "Now"];
+  const head = ["Coin", "Open profit", "Worth", "Entry", "Valued at"];
   const rows = positions.map((p) =>
     make(
       "tr",
@@ -313,23 +320,28 @@ function drawHoldings(positions) {
 function drawCurve(bot) {
   curve.applyOptions({ baseValue: { type: "price", price: bot.start } });
   curve.setData(bot.curve.map(([time, value]) => ({ time, value })));
-  curveChart.timeScale().fitContent();
+  const points = bot.curve.length;
+  curveChart.timeScale().setVisibleLogicalRange({ from: -points * CURVE_MARGIN, to: points });
   $("curve").setAttribute("aria-label", `Balance from ${money(bot.start)} to ${money(bot.equity)}`);
   $("curve-note").textContent = `Started with ${money(bot.start)}, now ${money(bot.equity)}.`;
 }
 
-function drawDetail(bot) {
+function drawBot(bot) {
   $("title").textContent = bot.title;
   $("about").textContent = bot.about;
   $("state").textContent = stateText(bot);
   $("balance").textContent = money(bot.equity);
-  $("valued").textContent = bot.valued ? `Valued at the prices of ${when(bot.valued)}` : "";
+  $("valued").textContent = bot.valued;
   $("result").className = direction(bot.result);
   $("result").textContent = `${signed(bot.result)} (${percent(bot.result / bot.start)})`;
   drawChoices("coins", Object.fromEntries(bot.symbols.map((s) => [s, coinOf(s)])), view.symbol, (symbol) =>
     choose({ symbol }),
   );
   drawChoices("sizes", SIZES, view.size, (size) => choose({ size }));
+}
+
+function drawDetail(bot) {
+  drawBot(bot);
   drawMoney(bot.costs);
   drawActivity(bot.activity);
   $("older").onclick = () => {
@@ -343,6 +355,7 @@ function drawDetail(bot) {
       make("div", {}, make("dt", { textContent: o.coin }), make("dd", { textContent: o.text })),
     ),
   );
+  $("main").classList.remove("waiting");
 }
 
 function drawMarks(data) {
@@ -368,28 +381,35 @@ function drawMarks(data) {
   );
 }
 
-let shown = "";
+function clearChart() {
+  series.setData([]);
+  drawMarks({ markers: [], lines: [] });
+  drawPrice();
+  $("chart-age").textContent = "";
+  $("chart-note").textContent = "Loading candles";
+  feed.follow(null);
+}
+
+let refreshed = 0;
 async function loadCandles() {
-  const asked = `${view.key} ${view.symbol} ${view.size}`;
-  const fresh = asked !== shown;
-  if (fresh) $("chart-note").textContent = "Loading candles";
+  const key = `${view.key} ${view.symbol} ${view.size}`;
+  if (candles.select(key)) clearChart();
   const query = new URLSearchParams({ symbol: view.symbol, timeframe: view.size });
+  const path = `api/bots/${encodeURIComponent(view.key)}/candles?${query}`;
   try {
-    const data = await getJson(`api/bots/${encodeURIComponent(view.key)}/candles?${query}`);
-    if (asked !== `${view.key} ${view.symbol} ${view.size}`) return;
-    const range = chart.timeScale().getVisibleLogicalRange();
-    const moved = view.candles.findIndex((c) => c.time === data.candles[0]?.time);
-    view.candles = fresh ? data.candles : mergeLive(data.candles, view.candles.at(-1));
-    view.seconds = data.seconds;
-    view.product = data.live_product;
+    const data = await getJson(path);
+    const before = candles.bars;
+    if (!candles.load(key, data, Date.now())) return;
+    refreshed = Date.now() / 1000;
+    const range = before.length ? chart.timeScale().getVisibleLogicalRange() : null;
     chart.applyOptions(chartOptions(view.size === "1d"));
-    series.setData(view.candles);
-    if (fresh || !range) {
-      const n = view.candles.length;
-      chart.timeScale().setVisibleLogicalRange({ from: n - BARS_SHOWN, to: n + 4 });
-    } else {
-      const by = Math.max(0, moved);
+    series.setData(candles.bars);
+    if (range) {
+      const by = Math.max(0, before.findIndex((c) => c.time === candles.bars[0]?.time));
       chart.timeScale().setVisibleLogicalRange({ from: range.from - by, to: range.to - by });
+    } else {
+      const n = candles.bars.length;
+      chart.timeScale().setVisibleLogicalRange({ from: n - BARS_SHOWN, to: n + 4 });
     }
     drawMarks(data);
     drawPrice();
@@ -397,36 +417,47 @@ async function loadCandles() {
       "aria-label",
       `${coinOf(view.symbol)} candles, ${SIZES[view.size]} each, with ${data.markers.length} trades marked`,
     );
-    $("chart-note").textContent = data.candles.length ? "" : "No candles for this coin yet.";
-    shown = asked;
-    follow();
+    $("chart-note").textContent = candles.bars.length ? "" : "No candles for this coin yet.";
+    $("chart-age").textContent = "";
+    feed.follow(candles.product);
+    drawFeed();
   } catch (error) {
-    if (fresh) $("chart-note").textContent = error.message;
+    if (candles.key === key) showCandleProblem(error.message);
   }
 }
 
+function showCandleProblem(message) {
+  if (candles.bars.length) {
+    $("chart-age").textContent = `Candles last refreshed ${when(refreshed)}. ${message}`;
+  } else {
+    $("chart-note").textContent = message;
+  }
+}
+
+let started = 0;
+let drawn = 0;
 async function loadFigures() {
+  const turn = ++started;
   try {
-    view.bots = (await getJson("api/bots")).bots;
-    const bot = view.bots.find((b) => b.key === view.key) ?? view.bots[0];
+    const { bots } = await getJson("api/bots");
+    if (turn < drawn) return;
+    drawn = turn;
+    view.bots = bots;
+    const bot = bots.find((b) => b.key === view.key) ?? bots[0];
     const changed = view.key !== bot.key || !bot.symbols.includes(view.symbol);
     view.key = bot.key;
     if (!bot.symbols.includes(view.symbol)) view.symbol = bot.symbols[0];
     drawBots();
-    if (changed || !shown) {
+    if (changed || !candles.bars.length) {
       showChosenBot();
       loadCandles();
     }
-    const key = view.key;
-    const data = await getJson(`api/bots/${encodeURIComponent(key)}`);
-    if (key === view.key) drawDetail(data);
+    const data = await getJson(`api/bots/${encodeURIComponent(bot.key)}`);
+    if (turn === drawn && bot.key === view.key) drawDetail(data);
     document.body.classList.remove("loading");
     $("problem").hidden = true;
   } catch (error) {
-    const lost = error instanceof TypeError;
-    $("problem").textContent = lost
-      ? "The dashboard program has stopped. Start it again with: regimebot dashboard"
-      : error.message;
+    $("problem").textContent = error.message;
     $("problem").hidden = false;
   }
 }
@@ -438,78 +469,40 @@ function showChosenBot() {
 }
 
 function choose(change) {
-  if (change.key) view.older = false;
   Object.assign(view, change);
+  const bot = view.bots.find((b) => b.key === view.key);
+  if (!bot.symbols.includes(view.symbol)) view.symbol = bot.symbols[0];
+  if (change.key) {
+    view.older = false;
+    $("main").classList.add("waiting");
+  }
   remember();
   drawBots();
+  drawBot(bot);
   loadCandles();
   loadFigures();
 }
 
-let socket = null;
-let retry = 1000;
-let heard = 0;
-
 function drawFeed() {
-  const live = Date.now() - heard < QUIET_MS;
-  const text = live ? "Live prices" : "Reconnecting to live prices";
+  const status = feed.status();
+  const text = candles.bars.length ? FEED_TEXT[status] : "";
   if ($("feed").textContent === text) return;
-  $("feed").className = live ? "feed live" : "feed";
+  $("feed").className = status === "live" ? "feed live" : "feed";
   $("feed").textContent = text;
 }
 
-function send(message) {
-  if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));
-}
-
-const followed = new Set();
-function follow() {
-  if (!view.product || followed.has(view.product) || socket?.readyState !== WebSocket.OPEN) return;
-  followed.add(view.product);
-  send({
-    method: "subscribe",
-    params: {
-      channel: "trade",
-      asset_class: "derivatives",
-      symbol: [view.product],
-      snapshot: true,
-    },
-  });
-}
-
-function onTrades(message) {
-  const oldestFirst = message.data.toSorted((a, b) => a.trade_id - b.trade_id);
-  for (const trade of oldestFirst) {
-    const last = view.candles.at(-1);
-    if (trade.symbol !== view.product || !last) continue;
-    const next = applyTrade(last, trade.price, Date.parse(trade.timestamp) / 1000, view.seconds);
-    if (!next) continue;
-    if (next.time === last.time) view.candles.pop();
-    view.candles.push(next);
+const feed = createFeed({
+  open: () => new WebSocket(FEED),
+  now: Date.now,
+  later: setTimeout.bind(window),
+  onOpen: () => candles.bars.length && loadCandles(),
+  onTrade: (trade) => {
+    const next = candles.trade(trade, Date.now());
+    if (!next) return;
     series.update(next);
     drawPrice();
-  }
-}
-
-function connect() {
-  socket = new WebSocket(FEED);
-  followed.clear();
-  socket.addEventListener("open", () => {
-    retry = 1000;
-    follow();
-    if (shown) loadCandles();
-  });
-  socket.addEventListener("message", (event) => {
-    heard = Date.now();
-    drawFeed();
-    const message = JSON.parse(event.data);
-    if (message.channel === "trade") onTrades(message);
-  });
-  socket.addEventListener("close", () => {
-    setTimeout(connect, retry);
-    retry = Math.min(retry * 2, RETRY_MAX_MS);
-  });
-}
+  },
+});
 
 function whenVisible(work, every) {
   setInterval(() => document.hidden || work(), every);
@@ -525,8 +518,8 @@ matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
 });
 
 loadFigures();
-connect();
+feed.connect();
 whenVisible(loadFigures, POLL_MS);
 whenVisible(() => view.symbol && loadCandles(), CANDLES_MS);
-setInterval(() => send({ method: "ping" }), PING_MS);
+setInterval(feed.check, PING_MS);
 setInterval(drawFeed, 1000);

@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import pandas as pd
+import structlog
 from sqlalchemy import Engine
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import DatabaseError
@@ -21,7 +22,9 @@ from regimebot.db import repo
 from regimebot.db.session import make_engine, session_scope
 from regimebot.engine.portfolio import Position
 from regimebot.paper.state import PaperStatus, latest_status, silence_limit
-from regimebot.types import Bar, ExitReason, Fill, OrderSide, Trade
+from regimebot.types import Bar, ExitReason, Fill, OrderSide, RiskDecision, RiskEvent, Trade
+
+log = structlog.get_logger(__name__)
 
 EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 DAY = timedelta(days=1)
@@ -72,7 +75,8 @@ def find_bots(config_dir: Path) -> dict[str, Bot]:
             with session_scope(engine) as session:
                 status = latest_status(session)
                 run_hash = status and repo.load_run(session, status.run_id).config_hash
-        except DatabaseError:
+        except DatabaseError as exc:
+            log.warning("dashboard_bot_unreadable", bot=configs[0][0], error=str(exc))
             continue
         if run_hash is None:
             continue
@@ -97,20 +101,14 @@ def detail(bot: Bot, daily: Mapping[str, pd.DataFrame], now: datetime) -> Json:
         trades = repo.load_trades(session, status.run_id)
         events = repo.load_risk_events(session, status.run_id)
         decisions = repo.load_risk_decisions(session, status.run_id)
+        coins = repo.signal_symbols(session, status.run_id)
         snapshots = repo.load_equity_snapshots(session, status.run_id)
     checks = _checks(cfg, daily)
     row = _summary(bot, cfg, status, now)
-    items = _order_items(cfg, orders(fills, cfg), trades, status.positions, checks)
-    items += [
-        _item(ts, *explain.event_text(event))
-        for (ts, _), event in {(e.ts, e.kind): e for e in events}.items()
-    ]
-    items += [
-        _item(ts, "Skipped an order", explain.rejection(decision))
-        for (ts, _), decision in {
-            (ts, d.rule): d for _, ts, d in decisions if not d.approved
-        }.items()
-    ]
+    placed = orders(fills, cfg)
+    items = _order_items(cfg, placed, trades, status.positions, checks)
+    items += _event_items(cfg, events)
+    items += _skipped_items(cfg, decisions, coins, placed)
     items.sort(key=lambda item: item["time"], reverse=True)
     curve = {_seconds(ts): equity for ts, equity, *_ in snapshots}
     if status.last_poll is not None:
@@ -212,10 +210,9 @@ def _summary(bot: Bot, cfg: AppConfig, status: PaperStatus, now: datetime) -> Js
         "symbols": list(cfg.exchange.symbols),
         "started": _seconds(status.started_at),
         "state": _state(cfg, status, now),
-        "paused": status.halted_reason
-        and explain.EVENTS.get(status.halted_reason, ("", status.halted_reason))[1],
+        "halt": status.halted_reason and explain.halt(status.halted_reason),
         "last_poll": status.last_poll and _seconds(status.last_poll),
-        "valued": status.marked_at and _seconds(status.marked_at),
+        "valued": explain.valued(cfg),
         "next_check": _seconds(EPOCH + ((now - EPOCH) // width + 1) * width),
         "start": start,
         "equity": equity,
@@ -299,6 +296,56 @@ def _order_items(
     return items
 
 
+def _event_items(cfg: AppConfig, events: Sequence[RiskEvent]) -> list[Json]:
+    coins: dict[tuple[datetime, str], list[str]] = {}
+    for e in events:
+        symbol = _symbol_in(e.detail, cfg)
+        coins.setdefault((e.ts, e.kind), []).extend([explain.coin(symbol)] if symbol else [])
+    items = []
+    for (ts, kind), event in {(e.ts, e.kind): e for e in events}.items():
+        title, why = explain.event_text(event)
+        named = ", ".join(coins[ts, kind])
+        items.append(_item(ts, f"{title}: {named}" if named else title, why))
+    return items
+
+
+def _skipped_items(
+    cfg: AppConfig,
+    decisions: Sequence[tuple[int | None, datetime, RiskDecision]],
+    coins: Mapping[int, str],
+    placed: Sequence[Order],
+) -> list[Json]:
+    skipped: dict[tuple[datetime, str, str | None], RiskDecision] = {}
+    for signal, ts, d in decisions:
+        if not d.approved:
+            symbol = _symbol_in(d.detail, cfg) if signal is None else coins.get(signal)
+            skipped[ts, d.rule, symbol] = d
+    items = []
+    for (ts, rule, symbol), d in skipped.items():
+        name = explain.coin(symbol) if symbol else ""
+        if _partly_filled(cfg, placed, symbol, rule, ts):
+            items.append(_item(ts, f"Did not finish an order: {name}", explain.UNFINISHED[rule]))
+        else:
+            title = f"Skipped an order: {name}" if name else "Skipped an order"
+            items.append(_item(ts, title, explain.rejection(d)))
+    return items
+
+
+def _partly_filled(
+    cfg: AppConfig, placed: Sequence[Order], symbol: str | None, rule: str, ts: datetime
+) -> bool:
+    """Whether the order a daily rule gave up on at ``ts`` has fills. A symbol has one order per
+    decision; ``expired`` is written at the decision after the order's own."""
+    if not cfg.strategies.daily_trend.enabled or rule not in explain.UNFINISHED:
+        return False
+    decided = (ts - EPOCH) // DAY - (1 if rule == "expired" else 0)
+    return any(o.symbol == symbol and (o.ts - EPOCH) // DAY == decided for o in placed)
+
+
+def _symbol_in(detail: str, cfg: AppConfig) -> str | None:
+    return next((s for s in cfg.exchange.symbols if detail.startswith(f"{s}: ")), None)
+
+
 def _order_title(order: Order, name: str) -> str:
     before, after = order.before, order.after
     if before == 0:
@@ -332,7 +379,7 @@ def _order_reason(
         return "Its daily trend check."
     today, yesterday = _row(checks, day), _row(checks, day - DAY)
     if order.before * order.after > 0 and today == yesterday:
-        return "The trend is unchanged. It resized because the size of the price swings changed."
+        return "The trend is unchanged. It adjusted the size."
     return explain.checks_text(today)
 
 
@@ -349,6 +396,8 @@ def _outlook(
             words = explain.checks_text(_row(checks[symbol], checks[symbol].index[-1]))
         elif cfg.strategies.daily_trend.signal == "hold" and cfg.strategies.daily_trend.enabled:
             words = "It wants to hold this whatever the price does."
+        elif cfg.strategies.daily_trend.enabled:
+            words = "Prices for the trend check are not available right now."
         elif symbol in status.last_regimes:
             regime = next(r for r in explain.MARKET if r == status.last_regimes[symbol][1])
             idle = not cfg.playbook[regime].allow_entries

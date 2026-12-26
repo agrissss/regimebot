@@ -461,6 +461,12 @@ def load_signal_stamps(session: Session, run_id: int) -> dict[int, tuple[str, da
     return {sid: (symbol, ts) for sid, symbol, ts in session.execute(stmt)}
 
 
+def signal_symbols(session: Session, run_id: int) -> dict[int, str]:
+    """The symbol of each of a run's signals, by signal id."""
+    stmt = select(SignalRow.id, SignalRow.symbol).where(SignalRow.run_id == run_id)
+    return {signal_id: symbol for signal_id, symbol in session.execute(stmt)}
+
+
 def load_risk_decisions(
     session: Session, run_id: int
 ) -> list[tuple[int | None, datetime, RiskDecision]]:

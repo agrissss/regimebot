@@ -4,10 +4,12 @@ import http.client
 import json
 import math
 import shutil
+import socket
 import subprocess
 import threading
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from datetime import UTC, datetime, timedelta
+from http.server import ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
@@ -15,14 +17,16 @@ import ccxt
 import pandas as pd
 import pytest
 import yaml
-from sqlalchemy import text
+from sqlalchemy import Engine, text
 from sqlalchemy.exc import OperationalError
+from typer.testing import CliRunner
 
+from regimebot import cli
 from regimebot.config import AppConfig, load_config
 from regimebot.dashboard import explain
-from regimebot.dashboard.bots import Bot, chart, detail, find_bots, summary
+from regimebot.dashboard.bots import Bot, chart, detail, find_bots, orders, summary
 from regimebot.dashboard.market import CHART_BARS, Market
-from regimebot.dashboard.server import STATIC, make_server
+from regimebot.dashboard.server import STATIC, STATIC_DIR, make_server
 from regimebot.data.exchange import CcxtExchange
 from regimebot.db import repo
 from regimebot.db.session import make_engine, session_scope, upgrade_to_head
@@ -37,6 +41,7 @@ from regimebot.types import (
     RiskDecision,
     RiskEvent,
     Side,
+    Signal,
     Trade,
 )
 
@@ -91,25 +96,43 @@ CASH = START + 39.2 - 0.4 - 2 * 1.5 - sum(f.fee for f in FILLS)
 EQUITY = CASH + 0.010 * 980.0 - 0.5 * 51.0
 
 
-@pytest.fixture
-def folder(tmp_path: Path) -> Path:
-    cfg = write_config(tmp_path, "trend_live", "kraken_trend_ls_fill.yaml")
+def record(
+    folder: Path,
+    name: str,
+    source: str,
+    fills: Sequence[Fill] = (),
+    trades: Sequence[Trade] = (),
+    positions: Sequence[Position] = (),
+    halts: Sequence[str] = (),
+    cash: float = START,
+) -> Engine:
+    """A paper run in its own database, last heard of five seconds before ``NOW``."""
+    cfg = write_config(folder, name, source)
     upgrade_to_head(cfg.database_url)
-    with session_scope(make_engine(cfg.database_url)) as session:
+    engine = make_engine(cfg.database_url)
+    with session_scope(engine) as session:
         run = repo.create_run(session, Mode.PAPER, cfg)
-        repo.save_fills(session, run, FILLS)
-        repo.save_trades(session, run, [CLOSED])
-        repo.save_equity(session, run, [(D0 + k * DAY, START + k, 0.1, 0.0) for k in range(1, 4)])
-        for p in SHORTS:
+        repo.save_fills(session, run, list(fills))
+        repo.save_trades(session, run, list(trades))
+        for p in positions:
             repo.save_open_position(session, run, p.symbol, p.to_state())
-        valued = {s: (NOW - timedelta(hours=1)).isoformat() for s in MARKS}
-        state = {"cash": CASH, "last_prices": MARKS, "last_bar": valued, "stopped_at": None}
+        state = {"cash": cash, "last_prices": MARKS, "stopped_at": None}
         repo.save_open_position(session, run, "__portfolio__", state)
-        repo.save_open_position(session, run, "__risk__", {"halts": []})
+        repo.save_open_position(session, run, "__risk__", {"halts": list(halts)})
         session.execute(
             text("UPDATE open_positions SET updated_at = :ts"),
             {"ts": (NOW - timedelta(seconds=5)).strftime("%Y-%m-%d %H:%M:%S.%f")},
         )
+    return engine
+
+
+@pytest.fixture
+def folder(tmp_path: Path) -> Path:
+    engine = record(
+        tmp_path, "trend_live", "kraken_trend_ls_fill.yaml", FILLS, [CLOSED], SHORTS, cash=CASH
+    )
+    with session_scope(engine) as session:
+        repo.save_equity(session, 1, [(D0 + k * DAY, START + k, 0.1, 0.0) for k in range(1, 4)])
     write_config(tmp_path, "never_started", "kraken_trend_fast.yaml")
     return tmp_path
 
@@ -139,6 +162,28 @@ def test_the_dashboard_cannot_write_to_a_session_database(bot: Bot) -> None:
         assert conn.execute(text("SELECT count(*) FROM fills")).scalar() == len(FILLS)
 
 
+def test_a_read_only_engine_does_not_create_a_missing_database(tmp_path: Path) -> None:
+    missing = tmp_path / "new" / "missing.db"
+    with pytest.raises(OperationalError, match="unable to open"):
+        make_engine(f"sqlite:///{missing}", read_only=True).connect()
+    assert not missing.parent.exists()
+    missing.parent.mkdir()
+    with pytest.raises(OperationalError, match="unable to open"):
+        make_engine(f"sqlite:///{missing}", read_only=True).connect()
+    assert not missing.exists()
+
+
+def test_one_read_sees_one_state_while_the_session_keeps_writing(folder: Path, bot: Bot) -> None:
+    count = text("SELECT count(*) FROM fills")
+    with bot.engine.connect() as reader:
+        assert reader.execute(count).scalar() == len(FILLS)
+        with session_scope(make_engine(f"sqlite:///{folder}/trend_live.db")) as session:
+            repo.save_fills(session, 1, FILLS[:1])
+        assert reader.execute(count).scalar() == len(FILLS)
+    with bot.engine.connect() as reader:
+        assert reader.execute(count).scalar() == len(FILLS) + 1
+
+
 def test_balance_is_cash_plus_open_positions_at_the_sessions_marks(bot: Bot) -> None:
     s = summary(bot, NOW)
     assert s["equity"] == pytest.approx(EQUITY)
@@ -148,7 +193,7 @@ def test_balance_is_cash_plus_open_positions_at_the_sessions_marks(bot: Bot) -> 
         ("ETH", "short", -25.5),
     ]
     assert s["positions"][0]["stop"] is None
-    assert s["valued"] == int((NOW - timedelta(hours=1)).timestamp())
+    assert s["valued"] == "Balance updated every hour and after each trade"
 
 
 def test_profit_before_costs_less_every_cost_is_the_result(bot: Bot) -> None:
@@ -176,6 +221,174 @@ def test_a_session_that_stopped_or_crashed_is_shown_as_such(
             {"ts": (NOW - timedelta(seconds=age)).strftime("%Y-%m-%d %H:%M:%S.%f")},
         )
     assert summary(bot, NOW)["state"] == state
+
+
+@pytest.mark.parametrize(
+    ("kind", "label"),
+    [
+        ("daily_loss", "Paused by its safety limit"),
+        ("max_drawdown", "Stopped by its safety limit"),
+        ("manual_kill", "Emergency stop"),
+    ],
+)
+def test_a_halt_is_shown_beside_the_run_state(tmp_path: Path, kind: str, label: str) -> None:
+    record(tmp_path, "halted", "kraken.yaml", halts=[kind])
+    s = summary(find_bots(tmp_path)["halted"], NOW)
+    assert (s["state"], s["halt"]["label"]) == ("running", label)
+    late = summary(find_bots(tmp_path)["halted"], NOW + DAY)
+    assert (late["state"], late["halt"]["label"]) == ("not_responding", label)
+
+
+def btc(k: float, side: OrderSide, qty: float, price: float = 50_000.0) -> Fill:
+    return fill(BTC, D0 + k * DAY + timedelta(seconds=20), side, qty, price, price)
+
+
+def test_an_order_is_named_by_what_it_did_to_the_position(tmp_path: Path) -> None:
+    buy, sell = OrderSide.BUY, OrderSide.SELL
+    fills = [btc(0, buy, 0.02), btc(1, buy, 0.01), btc(2, sell, 0.02), btc(3, sell, 0.01)]
+    record(tmp_path, "one", "kraken.yaml", fills)
+    items = detail(find_bots(tmp_path)["one"], {}, NOW)["activity"]
+    assert [i["title"] for i in reversed(items)] == [
+        "Bought BTC",
+        "Added to BTC",
+        "Trimmed BTC",
+        "Closed BTC",
+    ]
+
+
+def test_slices_belong_to_one_order_until_the_fill_window_ends() -> None:
+    cfg = load_config(CONFIGS / "kraken_trend_ls_fill.yaml")
+    window = cfg.strategies.daily_trend.fill_minutes
+    slices = [
+        fill(BTC, D0 + timedelta(minutes=m), OrderSide.BUY, 0.01, 50_000.0, 50_000.0)
+        for m in (0, window - 1, window)
+    ]
+    assert [(o.qty, len(o.stamps)) for o in orders(slices, cfg)] == [(0.02, 2), (0.01, 1)]
+
+
+def test_a_resize_on_an_unchanged_trend_claims_no_cause(tmp_path: Path) -> None:
+    fills = [btc(1, OrderSide.BUY, 0.02), btc(2, OrderSide.BUY, 0.01)]
+    record(tmp_path, "one", "kraken.yaml", fills)
+    added, bought = detail(find_bots(tmp_path)["one"], RISING, NOW)["activity"]
+    assert added["why"] == "The trend is unchanged. It adjusted the size."
+    assert bought["why"] == "3 of 3 trend checks point up."
+
+
+def test_the_hold_bot_explains_itself_without_a_trend(tmp_path: Path) -> None:
+    record(tmp_path, "one", "kraken_hold.yaml", [btc(1, OrderSide.BUY, 0.02)])
+    d = detail(find_bots(tmp_path)["one"], RISING, NOW)
+    assert d["activity"][0]["why"].startswith("Its daily size check")
+    assert {o["text"] for o in d["outlook"]} == {"It wants to hold this whatever the price does."}
+
+
+def test_missing_prices_are_not_shown_as_a_bot_with_no_records(bot: Bot) -> None:
+    outlook = detail(bot, {BTC: RISING[BTC]}, NOW)["outlook"]
+    assert [o["text"] for o in outlook[:2]] == [
+        "3 of 3 trend checks point up.",
+        "Prices for the trend check are not available right now.",
+    ]
+
+
+def playbook_position() -> Position:
+    return Position(
+        symbol=BTC, strategy="breakout", side=Side.LONG, regime=Regime.COMPRESSION, qty=0.01,
+        entry_price=50_000.0, entry_ts=btc(2, OrderSide.BUY, 0.01).ts, stop=49_000.0,
+        initial_stop=48_500.0, target=53_000.0, atr_at_entry=500.0, max_hold_bars=48,
+        trail_atr_mult=None, best_price=50_000.0,
+    )  # fmt: skip
+
+
+def test_a_playbook_bot_names_its_setup_its_exit_and_its_price_lines(tmp_path: Path) -> None:
+    opened, closed = btc(0, OrderSide.BUY, 0.01), btc(1, OrderSide.SELL, 0.01, 49_000.0)
+    stopped = Trade(
+        BTC, "breakout", Side.LONG, Regime.TREND_UP, 0.01, opened.ts, closed.ts, 50_000.0,
+        49_000.0, 49_000.0, 53_000.0, -10.0, 0.5, 0.0, -10.5, ExitReason.STOP, -1.05, 9,
+    )  # fmt: skip
+    fills = [opened, closed, btc(2, OrderSide.BUY, 0.01)]
+    engine = record(
+        tmp_path, "one", "kraken_playbook_15m.yaml", fills, [stopped], [playbook_position()]
+    )
+    with session_scope(engine) as session:
+        repo.save_regimes(
+            session, 1, [(BTC, NOW, Regime.LIQUIDITY_STRESS, {}), (ETH, NOW, Regime.RANGE, {})]
+        )
+    bot = find_bots(tmp_path)["one"]
+    d = detail(bot, {}, NOW)
+    assert [i["why"] for i in d["activity"]] == [
+        "It saw a breakout while the market was unusually quiet.",
+        "The price reached its safety stop.",
+        "It saw a breakout while the market was rising steadily.",
+    ]
+    assert d["valued"] == "Balance updated every 15 minutes and after each trade"
+    assert [o["text"] for o in d["outlook"]] == [
+        "The market is hard to trade: few buyers and sellers. It does not trade in this.",
+        "The market is moving sideways.",
+        "Nothing recorded yet.",
+    ]
+    lines = chart(bot, bars(4, DAY, D0 + 4 * DAY), BTC, "1d")["lines"]
+    assert [(line["title"], line["price"]) for line in lines] == [
+        ("Entry", 50_000.0),
+        ("Stop", 49_000.0),
+        ("Target", 53_000.0),
+    ]
+
+
+def test_skipped_and_unfinished_orders_name_their_coin(folder: Path, bot: Bot) -> None:
+    def gave_up(rule: str, symbol: str) -> RiskDecision:
+        return RiskDecision(False, 0.0, rule, f"{symbol}: 0.01 of target 0.03 left")
+
+    rows = [
+        (None, D0 + timedelta(minutes=30), gave_up("no_liquidity", BTC)),
+        (None, D0 + timedelta(minutes=30), gave_up("no_liquidity", ETH)),
+        (None, D0 + 2 * DAY, gave_up("expired", ETH)),
+        (None, D0 + 2 * DAY, gave_up("expired", BTC)),
+    ]
+    with session_scope(make_engine(f"sqlite:///{folder}/trend_live.db")) as session:
+        repo.save_risk_decisions(session, 1, rows)
+    items = [i for i in detail(bot, RISING, NOW)["activity"] if "order" in i["title"]]
+    assert {(i["title"], i["why"]) for i in items} == {
+        ("Did not finish an order: BTC", "Too little was being traded to fill all of it in time."),
+        ("Skipped an order: ETH", "Too little was being traded to fill the order."),
+        ("Did not finish an order: ETH", "It had not filled completely before the next check."),
+        ("Skipped an order: BTC", "The signal was too old by the time it could trade."),
+    }
+
+
+def test_a_skipped_playbook_signal_names_its_coin(tmp_path: Path) -> None:
+    engine = record(tmp_path, "one", "kraken_playbook_15m.yaml")
+    signal = Signal("trend", ETH, D0, Side.LONG, 100.0, 95.0, 115.0, 2.0, Regime.TREND_UP, 48, None)
+    with session_scope(engine) as session:
+        (signal_id,) = repo.save_signals(session, 1, [signal])
+        held = RiskDecision(False, 0.0, "position_exists", f"{ETH} is already open or pending")
+        repo.save_risk_decisions(session, 1, [(signal_id, D0, held)])
+    (item,) = detail(find_bots(tmp_path)["one"], {}, NOW)["activity"]
+    assert (item["title"], item["why"]) == ("Skipped an order: ETH", "It already held that coin.")
+
+
+def test_a_skipped_check_names_every_coin_it_missed(folder: Path, bot: Bot) -> None:
+    missed = [RiskEvent(D0, "stale_data", f"{s}: no bar", "skip_symbol") for s in (BTC, ETH)]
+    with session_scope(make_engine(f"sqlite:///{folder}/trend_live.db")) as session:
+        repo.save_risk_events(session, 1, missed)
+    titles = [i["title"] for i in detail(bot, RISING, NOW)["activity"]]
+    assert titles.count("Skipped a check: BTC, ETH") == 1
+
+
+@pytest.mark.parametrize(
+    ("config", "words"),
+    [
+        ("kraken", "Checks whether the price is above its average over 20, 50 and 100 days. Buys "
+         "when most checks point up, bets on a fall when most point down. Decides once a day."),
+        ("kraken_trend_longflat", "Checks whether the price is above its average over 20, 50 and "
+         "100 days. Buys when most checks point up, holds nothing when most point down. Decides "
+         "once a day."),
+        ("kraken_hold", "Always holds every coin, and holds less of a coin when its price swings "
+         "more."),
+        ("kraken_breakout_1h", "Looks for a breakout. Every trade has a safety stop and a profit "
+         "target."),
+    ],
+)  # fmt: skip
+def test_about_says_how_a_bot_decides(config: str, words: str) -> None:
+    assert explain.about(load_config(CONFIGS / f"{config}.yaml")) == words
 
 
 def test_activity_names_each_order_once_newest_first_with_its_reason(bot: Bot) -> None:
@@ -243,8 +456,7 @@ def test_events_are_put_in_plain_words() -> None:
     loss = RiskEvent(D0, "daily_loss", "equity 9720.00 <= 9760.74", "halt")
     assert explain.event_text(loss) == (
         "Safety limit reached",
-        "It lost more than allowed in one day, so it closed everything and paused until the next "
-        "day.",
+        "It lost more than allowed in one day. It closes everything and waits until the next day.",
     )
     unknown = RiskEvent(D0, "brand_new_kind", "some detail", "none")
     assert explain.event_text(unknown) == ("Brand new kind", "some detail")
@@ -252,6 +464,8 @@ def test_events_are_put_in_plain_words() -> None:
 
 def test_a_stop_and_a_rejected_order_say_what_happened() -> None:
     assert explain.exit_reason(ExitReason.STOP) == "The price reached its safety stop."
+    trailed = "The price turned back and reached the stop that follows it."
+    assert explain.exit_reason(ExitReason.TRAIL) == trailed
     small = RiskDecision(False, 0.0, "too_small", "BTC/USD:USD: order notional 5.70 < 10.0")
     assert explain.rejection(small) == "The order would have been below the smallest size allowed."
     assert explain.market_words(Regime.COMPRESSION) == "unusually quiet"
@@ -299,6 +513,15 @@ def test_candles_are_cached_for_a_few_seconds() -> None:
     assert client.calls == 2
 
 
+def test_an_exchange_that_is_down_is_not_asked_again_at_once() -> None:
+    client = ChartClient(fail=True)
+    m = market(client, ticks=[0.0, 1.0, 100.0])
+    for _ in range(3):
+        with pytest.raises(ccxt.NetworkError):
+            m.candles("fake", BTC, "1h")
+    assert client.calls == 2
+
+
 @pytest.fixture
 def serve(folder: Path) -> Iterator[Any]:
     servers = []
@@ -327,6 +550,7 @@ def serve(folder: Path) -> Iterator[Any]:
 
 def test_the_page_and_its_data_are_served_with_a_strict_policy(serve: Any) -> None:
     get = serve(ChartClient())
+    assert set(STATIC) == {f.name for f in STATIC_DIR.iterdir()}
     for path in ("/", *(f"/{name}" for name in STATIC)):
         status, headers, body = get(path)
         assert status == 200 and body, path
@@ -376,34 +600,58 @@ def test_an_exchange_failure_only_costs_the_chart(serve: Any) -> None:
     assert get("/api/bots/trend_live")[0] == 200
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="needs Node to run the page's script")
-def test_live_trades_move_the_last_candle() -> None:
-    script = """
-    const { applyTrade, mergeLive } = await import(process.argv[1]);
-    const last = { time: 3600, open: 10, high: 12, low: 9, close: 11 };
-    console.log(JSON.stringify([
-      applyTrade(last, 13, 3700, 3600),
-      applyTrade(last, 8, 7199, 3600),
-      applyTrade(last, 10.5, 7200, 3600),
-      applyTrade(last, 99, 3599, 3600),
-      mergeLive([last], { time: 3600, open: 10, high: 14, low: 9.5, close: 13 }),
-      mergeLive([last], { time: 7200, open: 11, high: 11, low: 11, close: 11 }).length,
-      mergeLive([last], { time: 0, open: 1, high: 1, low: 1, close: 1 }),
-    ]));
-    """
-    live = (
-        Path(__file__).resolve().parents[1] / "regimebot" / "dashboard" / "static" / "live.js"
-    ).as_uri()
+def test_the_command_says_when_there_is_nothing_to_show(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(cli, "DEFAULT_CONFIG_PATH", tmp_path / "default.yaml")
+    result = CliRunner().invoke(cli.app, ["dashboard", "--no-open"])
+    assert result.exit_code == 1
+    assert "no paper sessions found from this folder" in result.output
+
+
+def test_the_command_says_when_the_port_is_taken(
+    folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(cli, "DEFAULT_CONFIG_PATH", folder / "default.yaml")
+    with socket.create_server(("127.0.0.1", 0)) as taken:
+        port = taken.getsockname()[1]
+        result = CliRunner().invoke(cli.app, ["dashboard", "--no-open", "--port", str(port)])
+    assert result.exit_code == 1
+    assert f"port {port} is not available" in result.output
+
+
+@pytest.mark.parametrize("port", ["0", "80", "65536"])
+def test_the_command_refuses_ports_the_page_cannot_use(port: str) -> None:
+    result = CliRunner().invoke(cli.app, ["dashboard", "--no-open", "--port", port])
+    assert result.exit_code == 2
+
+
+def test_the_command_opens_the_page_and_stops_on_ctrl_c(
+    folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    opened: list[str] = []
+
+    def stop(_: object) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(cli, "DEFAULT_CONFIG_PATH", folder / "default.yaml")
+    monkeypatch.setattr(cli.webbrowser, "open", opened.append)
+    monkeypatch.setattr(ThreadingHTTPServer, "serve_forever", stop)
+    with socket.create_server(("127.0.0.1", 0)) as probe:
+        port = probe.getsockname()[1]
+    result = CliRunner().invoke(cli.app, ["dashboard", "--port", str(port)])
+    assert result.exit_code == 0
+    assert opened == [f"http://localhost:{port}/"]
+    assert "dashboard stopped" in result.output
+
+
+def test_the_page_script_passes_its_own_tests() -> None:
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("needs Node to run the page's script")
     out = subprocess.run(
-        ["node", "--input-type=module", "-e", script, live], capture_output=True, text=True
+        [node, "--test", str(Path(__file__).parent / "dashboard_page.test.mjs")],
+        capture_output=True,
+        text=True,
     )
-    assert out.returncode == 0, out.stderr
-    assert json.loads(out.stdout) == [
-        {"time": 3600, "open": 10, "high": 13, "low": 9, "close": 13},
-        {"time": 3600, "open": 10, "high": 12, "low": 8, "close": 8},
-        {"time": 7200, "open": 10.5, "high": 10.5, "low": 10.5, "close": 10.5},
-        None,
-        [{"time": 3600, "open": 10, "high": 14, "low": 9, "close": 13}],
-        2,
-        [{"time": 3600, "open": 10, "high": 12, "low": 9, "close": 11}],
-    ]
+    assert out.returncode == 0, out.stdout + out.stderr

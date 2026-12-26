@@ -517,7 +517,7 @@ def _paper_baselines(
 
 @app.command()
 def dashboard(
-    port: Annotated[int, typer.Option(help="Port on this computer.")] = 8765,
+    port: Annotated[int, typer.Option(min=1024, max=65535, help="Port on this computer.")] = 8765,
     open_browser: Annotated[
         bool, typer.Option("--open/--no-open", help="Open the page in the browser.")
     ] = True,
@@ -529,7 +529,10 @@ def dashboard(
     """
     bots = find_bots(DEFAULT_CONFIG_PATH.parent)
     if not bots:
-        typer.echo("no paper sessions found: start one with `regimebot paper run`")
+        typer.echo(
+            "no paper sessions found from this folder: run this in the project folder, or start "
+            "one with `regimebot paper run`"
+        )
         raise typer.Exit(1)
     try:
         server = make_server(port, bots, Market())

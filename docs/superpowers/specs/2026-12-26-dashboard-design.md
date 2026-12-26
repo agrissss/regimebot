@@ -32,9 +32,9 @@ It has failed if it can change a session's database, or if a number on it differ
 
 ## Decisions
 
-- **Read-only by construction.** Database connections refuse writes (`PRAGMA query_only`, or a read-only transaction on Postgres).
+- **Read-only by construction.** Database connections refuse writes (`PRAGMA query_only`, or a read-only transaction on Postgres), and a missing SQLite file is an error instead of being created.
 - **This computer only.** The server binds to 127.0.0.1 and refuses any `Host` other than localhost, which blocks DNS rebinding from a web page.
 - **Bots are discovered, not listed.** Every file in `config/` whose database holds a paper run is a bot.
-- **Balance** is cash plus open positions at the session's own last marks, the engine's definition of equity. A daily session takes marks once an hour, so the page shows when the balance was valued.
+- **Balance** is cash plus open positions at the session's own last marks, the engine's definition of equity. A daily session takes marks once an hour and at each fill, and a playbook session at each decision and fill. The page says how often that is. It does not show a time of valuation, because sessions do not store one.
 - **Candles** come from the exchange's public history. The last candle moves with Kraken's public trade feed `wss://uws.kraken.com/v2/public`; the older `futures.kraken.com/ws/v1` feed ends on 2027-03-01 according to Kraken's documentation.
 - **The chart library is stored in the repository** (Apache 2.0, version 5.4.0), so the page loads no third-party script. Its attribution logo stays on, as its licence notice asks.

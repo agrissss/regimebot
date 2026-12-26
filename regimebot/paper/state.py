@@ -282,7 +282,6 @@ class PaperStatus:
     equity: tuple[datetime, float] | None  # last snapshot (one per decision)
     cash: float | None
     marks: dict[str, float]  # the session's last price per symbol
-    marked_at: datetime | None  # when it took them (daily sessions: once an hour)
     positions: list[Position]
     last_regimes: dict[str, tuple[datetime, str]]
     halted_reason: str | None
@@ -355,10 +354,6 @@ def latest_status(session: Session) -> PaperStatus | None:
         equity=None if equity is None else (equity[0], equity[1]),
         cash=None if saved is None else float(saved["cash"]),
         marks={} if saved is None else dict(saved.get("last_prices", {})),
-        marked_at=max(
-            (_utc(ts) for ts in ({} if saved is None else saved.get("last_bar", {})).values()),
-            default=None,
-        ),
         positions=[Position.from_state(state) for state in rows.values()],
         last_regimes={symbol: (ts, regime) for symbol, ts, regime in regimes},
         halted_reason=next((kind for kind in HALT_SEVERITY if kind in halts), None),

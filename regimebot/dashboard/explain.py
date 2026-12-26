@@ -11,6 +11,15 @@ from regimebot.types import ExitReason, Regime, RiskDecision, RiskEvent
 
 FAST_DAYS, SLOW_DAYS = 50, 200
 
+EVERY = {
+    "1m": "every minute",
+    "5m": "every 5 minutes",
+    "15m": "every 15 minutes",
+    "1h": "every hour",
+    "4h": "every 4 hours",
+    "1d": "every day",
+}
+
 MARKET = {
     Regime.TREND_UP: "rising steadily",
     Regime.TREND_DOWN: "falling steadily",
@@ -31,7 +40,7 @@ SETUPS = {
 EXITS = {
     ExitReason.STOP: "The price reached its safety stop.",
     ExitReason.TARGET: "The price reached its profit target.",
-    ExitReason.TRAIL: "The price fell back to the stop that follows it.",
+    ExitReason.TRAIL: "The price turned back and reached the stop that follows it.",
     ExitReason.TIME: "It had held the position for its maximum time.",
     ExitReason.REGIME: "The market changed to a kind it does not trade.",
     ExitReason.KILL: "A safety limit or the emergency stop closed everything.",
@@ -41,20 +50,27 @@ EXITS = {
 EVENTS = {
     "daily_loss": (
         "Safety limit reached",
-        "It lost more than allowed in one day, so it closed everything and paused until the next "
-        "day.",
+        "It lost more than allowed in one day. It closes everything and waits until the next day.",
     ),
     "weekly_loss": (
         "Safety limit reached",
-        "It lost more than allowed in one week, so it closed everything and paused until the next "
+        "It lost more than allowed in one week. It closes everything and waits until the next "
         "week.",
     ),
     "max_drawdown": (
         "Safety limit reached",
-        "It fell too far below its highest balance, so it closed everything and stopped for good.",
+        "It fell too far below its highest balance. It closes everything and does not trade again.",
     ),
-    "manual_kill": ("Emergency stop", "The emergency stop was used, so it closed everything."),
+    "manual_kill": ("Emergency stop", "The emergency stop was used. It closes everything."),
     "stale_data": ("Skipped a check", "No fresh prices arrived in time."),
+    "warmup_incomplete": ("Skipped a check", "It did not have enough price history yet."),
+}
+
+HALTS = {
+    "daily_loss": "Paused by its safety limit",
+    "weekly_loss": "Paused by its safety limit",
+    "max_drawdown": "Stopped by its safety limit",
+    "manual_kill": "Emergency stop",
 }
 
 REJECTIONS = {
@@ -68,6 +84,16 @@ REJECTIONS = {
     "cap_asset": "It already held as much of that coin as allowed.",
     "cap_group": "It already held as much as allowed in total.",
     "cap_gross": "It already held as much as allowed in total.",
+    "cancelled": "The bot stopped or closed everything before the order could trade.",
+    "no_equity": "It had no money left to trade with.",
+    "invalid_stop": "It could not work out a usable safety stop.",
+    "regime_blocks_entries": "It does not open positions in this kind of market.",
+    "strategy_not_allowed": "It does not use this kind of trade in this market.",
+}
+
+UNFINISHED = {
+    "no_liquidity": "Too little was being traded to fill all of it in time.",
+    "expired": "It had not filled completely before the next check.",
 }
 
 
@@ -80,8 +106,7 @@ def title(cfg: AppConfig) -> str:
     trend = cfg.strategies.daily_trend
     if not trend.enabled:
         name = "Mixed signals" if len(_setups(cfg)) > 1 else "Breakout"
-        every = {"15m": "every 15 minutes", "1h": "every hour", "4h": "every 4 hours"}
-        return f"{name}, {every.get(cfg.exchange.decision_timeframe, 'every day')}"
+        return f"{name}, {EVERY[cfg.exchange.decision_timeframe]}"
     if trend.signal != "sma":
         return {"donchian": "Price channel", "momentum": "Momentum", "hold": "Always hold"}[
             trend.signal
@@ -105,12 +130,25 @@ def about(cfg: AppConfig) -> str:
         return "Always holds every coin, and holds less of a coin when its price swings more."
     days = _days(trend.lookbacks)
     rule = {
-        "sma": f"Compares today's price with its average over {days} days.",
-        "donchian": f"Compares today's price with the middle of its range over {days} days.",
-        "momentum": f"Compares today's price with the price {days} days ago.",
+        "sma": f"Checks whether the price is above its average over {days} days.",
+        "donchian": f"Checks whether the price is above the middle of its range over {days} days.",
+        "momentum": f"Checks whether the price is above the price {days} days ago.",
     }[trend.signal]
     falls = "bets on a fall" if trend.mode == "long_short" else "holds nothing"
-    return f"{rule} Buys when it is higher, {falls} when it is lower. Decides once a day."
+    return (
+        f"{rule} Buys when most checks point up, {falls} when most point down. Decides once a day."
+    )
+
+
+def valued(cfg: AppConfig) -> str:
+    """When the session's balance moves: see ``Engine._check_hour`` and ``Engine.on_decision``."""
+    hourly = cfg.strategies.daily_trend.enabled
+    every = "every hour" if hourly else EVERY[cfg.exchange.decision_timeframe]
+    return f"Balance updated {every} and after each trade"
+
+
+def halt(reason: str) -> dict[str, str]:
+    return {"label": HALTS[reason], "text": EVENTS[reason][1]}
 
 
 def market_words(regime: Regime) -> str:
