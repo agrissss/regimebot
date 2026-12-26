@@ -345,22 +345,22 @@ The two halt rows mark the wallet every hour, as the engine does. The drawdown r
 
 **Corrected after the review.**
 
-- *Exchange rate.* The first run used the ECB rate of the decision day, which is published around 16:00 CET. The corrected run uses the rate of the day before. The median of candidate 2 fell from +6.8% to +6.3%.
-- *Spot signal.* The rule says "with euro prices", but the first run took the signal from dollar prices. A bot on a euro market would see euro prices, so that version is now shown first.
+- *Exchange rate.* The first run used the ECB rate of the decision day, which is published around 16:00 CET. The corrected run uses the rate of the day before. With the signal on dollar prices, the median of candidate 2 fell from +6.8% to +6.3%.
+- *Spot signal.* The rule says "with euro prices", but the first run took the signal from dollar prices. A bot on a euro market would see euro prices, so that version is now shown first. Its median is +4.7%.
 - *Halts.* The first run counted the 10% halt on daily marks: 7 hours for candidate 1 and 13 for candidate 2.
 
 Read with:
 
 - Candidates 1 and 2 are the same signal, so this is one result seen twice. It is the daily trend rule this project already had, sized for a small wallet, and not a new discovery.
-- The candidates were chosen after a search that replayed 199 combinations of rule, size and cost on this same history. The 0.15 in the weights was one of three values tried. BTC, ETH and SOL were picked knowing that they had survived. The pass marks correct for none of this, so expect less than these figures.
+- The candidates were chosen after a search that replayed more than 199 combinations of rule, size and cost on this same history. The 0.15 in the weights was one of three values tried. BTC, ETH and SOL were picked knowing that they had survived. The pass marks correct for none of this, so expect less than these figures.
 - 00:00 UTC was not a lucky hour: it sits below the median of candidate 1.
-- The replay never halts. The engine does: with the default 10% drawdown halt it would have stopped candidate 1 for good at 11 of the 24 hours. It also has a daily and a weekly halt.
+- The replay never halts. The engine does, and its default drawdown halt is permanent. The replayed wallet of candidate 1 falls 10% below its peak at 11 of the 24 hours. The engine's daily and weekly halts would change that path.
 - Orders fill at the decision price plus a fixed cost.
 - Prices and funding are those of Binance USDT perpetuals, for every candidate. Kraken settles funding every hour at its own rates.
-- The spot cost of 0.23% is the 0.20% fee of OKX Europe plus 0.03% for spread and slippage. The spot minimum orders are Kraken's futures steps. No spot exchange's own minimums were replayed, nor a minimum order value.
+- The spot cost of 0.23% is 0.03% for spread and slippage plus the 0.20% taker fee of OKX Europe for a regular client with a spot-only account ([fee notice](https://www.okx.com/en-eu/help/important-notice-upcoming-spot-fee-adjustment-eea), read 2026-12-26). The spot minimum orders are Kraken's futures steps. No spot exchange's own minimums were replayed, nor a minimum order value.
 - 6% a year on 100 EUR is about 6 EUR. Cash alone would have paid about 2 EUR. The replay pays no interest on idle money.
 - The volatility of the wallet was about 8% a year, not 15%. The target is divided by the number of coins, which reaches 15% only if they move as one, and the rule is often in cash.
 
-**Futures or spot.** The preference rule gives no clear answer. With the signal on dollar prices spot is level with futures and would be preferred. With the signal on euro prices it is more than 1 point behind, and futures would be. Spot is therefore not preferred until an exchange is chosen and its own prices and minimum orders are replayed.
+**Futures or spot.** The preference rule gives no clear answer. With the signal on dollar prices spot is level with futures and would be preferred. With the signal on euro prices it is more than 1 point behind, and futures would be. That signal also depends on which day's exchange rate is used: at 00:00 the return is +4.2% with the rate of the day before and +5.2% with the rate of the same day. Spot is therefore not preferred until an exchange is chosen and its own prices and minimum orders are replayed.
 
 Decision: candidate 3 is dropped. Candidate 1 goes to paper trading with 100 EUR once the order steps (`exchange.qty_steps`) and the wallet configs are merged. That session differs from this replay: it holds dollars instead of euros, its drawdown halt is 20%, and its daily and weekly halts are on. Candidate 2 waits for the owner's choice of exchange.

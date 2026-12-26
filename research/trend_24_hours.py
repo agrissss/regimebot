@@ -321,6 +321,31 @@ def verdicts(hours: list[dict]) -> dict[str, dict[str, tuple[str, bool]]]:
     }
 
 
+def report(hours: list[dict]) -> list[str]:
+    marks = verdicts(hours)
+    lines = [f"cash {hours[0]['cash']:+.2%} a year"]
+    for hour in hours:
+        cells = [
+            f"{run} {m['year']:+.1%} dd {m['drawdown']:.1%} since 2025-04 {m['recent']:+.1%}"
+            for run in marks
+            for m in (hour[run],)
+        ]
+        lines.append(f"{hour['hour']:02d}:00  " + "  |  ".join(cells))
+    for run, results in marks.items():
+        halted = sum(hour[run]["hourly_drawdown"] >= PERMANENT_HALT for hour in hours)
+        days = np.median([hour[run]["days_halted"] for hour in hours])
+        year = np.median([hour[run]["year"] for hour in hours])
+        passed = all(ok for _, ok in results.values())
+        lines += [
+            "",
+            f"{run}: {'PASS' if passed else 'FAIL'}, median {year:+.1%} a year",
+            *(f"  {'pass' if ok else 'FAIL'}  {name}: {v}" for name, (v, ok) in results.items()),
+            f"  not scored  decision hours that reach the 10% halt: {halted} of 24",
+            f"  not scored  median days that reach the 1.5% daily halt: {days:.0f}",
+        ]
+    return lines
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data", type=Path, default=Path("data"))
@@ -329,24 +354,7 @@ def main() -> None:
     with ProcessPoolExecutor(4) as pool:
         run = partial(one_hour, closes=closes, funding=funding, data=data)
         hours = list(pool.map(run, range(24)))
-    print(f"cash {hours[0]['cash']:+.2%} a year")
-    for hour in hours:
-        cells = [
-            f"{run} {m['year']:+.1%} dd {m['drawdown']:.1%} since 2025-04 {m['recent']:+.1%}"
-            for run in ("futures", "spot", "spot_usd", "breakout")
-            for m in (hour[run],)
-        ]
-        print(f"{hour['hour']:02d}:00  " + "  |  ".join(cells))
-    for run, marks in verdicts(hours).items():
-        halted = sum(hour[run]["hourly_drawdown"] >= PERMANENT_HALT for hour in hours)
-        days = np.median([hour[run]["days_halted"] for hour in hours])
-        year = np.median([hour[run]["year"] for hour in hours])
-        passed = all(ok for _, ok in marks.values())
-        print(f"\n{run}: {'PASS' if passed else 'FAIL'}, median {year:+.1%} a year")
-        for name, (value, ok) in marks.items():
-            print(f"  {'pass' if ok else 'FAIL'}  {name}: {value}")
-        print(f"  not scored  decision hours that reach the 10% halt: {halted} of 24")
-        print(f"  not scored  median days that reach the 1.5% daily halt: {days:.0f}")
+    print("\n".join(report(hours)))
 
 
 if __name__ == "__main__":
