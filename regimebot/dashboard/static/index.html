@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content="Live view of the paper trading bots on this computer." />
+    <title>Regimebot</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="app.css" />
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to the selected bot</a>
+    <header class="top">
+      <h1>Regimebot</h1>
+      <p class="total">
+        <span id="total"></span>
+        <span id="total-note" class="quiet">Loading the bots</span>
+      </p>
+      <p class="feed" id="feed" role="status"></p>
+    </header>
+    <div class="layout">
+      <nav aria-label="Bots">
+        <ul id="bots"></ul>
+      </nav>
+      <main id="main" tabindex="-1">
+        <p class="problem" id="problem" role="alert" hidden></p>
+        <section class="bot" aria-labelledby="title">
+          <div>
+            <h2 id="title"></h2>
+            <p id="about" class="about"></p>
+            <p id="state" class="quiet"></p>
+          </div>
+          <div class="balance">
+            <p id="balance"></p>
+            <p id="result"></p>
+            <p id="valued" class="quiet"></p>
+          </div>
+        </section>
+
+        <section aria-labelledby="price-title">
+          <div class="bar">
+            <h3 id="price-title" class="price"></h3>
+            <div class="choices" id="coins" role="group" aria-label="Coin"></div>
+            <div class="choices" id="sizes" role="group" aria-label="Candle size"></div>
+          </div>
+          <div class="frame">
+            <div id="candles" class="chart" role="img"></div>
+            <p id="chart-note" class="chart-note" role="status"></p>
+          </div>
+        </section>
+
+        <section aria-labelledby="money-title">
+          <h3 id="money-title">Where the money went</h3>
+          <dl id="money" class="money"></dl>
+        </section>
+
+        <div class="columns">
+          <section aria-labelledby="activity-title">
+            <h3 id="activity-title">What it did, and why</h3>
+            <ol id="activity" class="activity"></ol>
+            <button type="button" id="older" class="older" hidden>Show older</button>
+          </section>
+          <div>
+            <section aria-labelledby="outlook-title">
+              <h3 id="outlook-title">What it sees now</h3>
+              <dl id="outlook" class="outlook"></dl>
+            </section>
+            <section aria-labelledby="holdings-title">
+              <h3 id="holdings-title">What it holds</h3>
+              <div id="holdings" class="scroll"></div>
+            </section>
+            <section aria-labelledby="curve-title">
+              <h3 id="curve-title">Balance over time</h3>
+              <div id="curve" class="chart small" role="img"></div>
+              <p id="curve-note" class="quiet"></p>
+            </section>
+          </div>
+        </div>
+      </main>
+    </div>
+    <footer class="quiet">
+      Simulated money on real Kraken prices. No order is sent to an exchange. Charts:
+      <a href="https://www.tradingview.com/" rel="noreferrer">TradingView</a> Lightweight Charts
+      (<a href="lightweight-charts.LICENSE">licence</a>).
+    </footer>
+    <script src="lightweight-charts.js"></script>
+    <script type="module" src="app.js"></script>
+  </body>
+</html>

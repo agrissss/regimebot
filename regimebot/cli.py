@@ -4,6 +4,7 @@ import json
 import math
 import os
 import tempfile
+import webbrowser
 from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
 from importlib.metadata import version as package_version
@@ -21,7 +22,16 @@ from regimebot.backtest.baselines import Baselines, compute_baselines
 from regimebot.backtest.robustness import cost_stress, leverage_compare, sensitivity
 from regimebot.backtest.runner import BacktestResult, load_result, persist_result, run_backtest
 from regimebot.backtest.walk_forward import walk_forward
-from regimebot.config import AppConfig, decision_warmup_bars, load_config, timeframe_minutes
+from regimebot.config import (
+    DEFAULT_CONFIG_PATH,
+    AppConfig,
+    decision_warmup_bars,
+    load_config,
+    timeframe_minutes,
+)
+from regimebot.dashboard.bots import find_bots
+from regimebot.dashboard.market import Market
+from regimebot.dashboard.server import make_server
 from regimebot.data.exchange import CcxtExchange
 from regimebot.data.history import download_candles, download_funding
 from regimebot.data.resample import resample
@@ -44,6 +54,7 @@ from regimebot.paper.state import (
     latest_open_run,
     latest_status,
     lock_run,
+    silence_limit,
 )
 from regimebot.reporting.metrics import compute_metrics, execution_quality, first_permanent_halt
 from regimebot.reporting.report import write_report
@@ -504,6 +515,39 @@ def _paper_baselines(
         return Baselines()
 
 
+@app.command()
+def dashboard(
+    port: Annotated[int, typer.Option(help="Port on this computer.")] = 8765,
+    open_browser: Annotated[
+        bool, typer.Option("--open/--no-open", help="Open the page in the browser.")
+    ] = True,
+) -> None:
+    """Show every paper session in the browser: live candles, trades, balance, costs and reasons.
+
+    View only. The page is reachable from this computer alone. Stop it with Ctrl-C; the paper
+    sessions keep running.
+    """
+    bots = find_bots(DEFAULT_CONFIG_PATH.parent)
+    if not bots:
+        typer.echo("no paper sessions found: start one with `regimebot paper run`")
+        raise typer.Exit(1)
+    try:
+        server = make_server(port, bots, Market())
+    except OSError as exc:
+        typer.echo(f"port {port} is not available ({exc.strerror}): try --port {port + 1}")
+        raise typer.Exit(1) from None
+    url = f"http://localhost:{port}/"
+    typer.echo(f"dashboard for {len(bots)} sessions at {url} (Ctrl-C stops it)")
+    if open_browser:
+        webbrowser.open(url)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        typer.echo("dashboard stopped")
+    finally:
+        server.server_close()
+
+
 def _say(line: str) -> None:
     """Human-facing paper-session text goes to stderr: stdout carries the JSON log lines."""
     typer.echo(line, err=True)
@@ -678,11 +722,7 @@ def paper_status(
     events. Exits 1 when an open run that was not stopped cleanly has not polled within --max-age
     (crashed or hung: for uptime checks); a run stopped with Ctrl-C or SIGTERM exits 0."""
     cfg = load_config()
-    limit = (
-        max_age
-        if max_age is not None
-        else (3 * cfg.paper.poll_seconds + cfg.paper.stale_after_seconds)
-    )
+    limit = max_age if max_age is not None else silence_limit(cfg)
     with session_scope(make_engine(cfg.database_url)) as session:
         status = latest_status(session)
     if status is None:

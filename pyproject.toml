@@ -30,6 +30,9 @@ regimebot = "regimebot.cli:app"
 [tool.setuptools.packages.find]
 include = ["regimebot*"]
 
+[tool.setuptools.package-data]
+"regimebot.dashboard" = ["static/*"]
+
 [tool.ruff]
 line-length = 100
 target-version = "py311"

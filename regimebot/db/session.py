@@ -14,10 +14,15 @@ from sqlalchemy.orm import Session
 ALEMBIC_INI = Path(__file__).resolve().parents[2] / "alembic.ini"
 
 
-def make_engine(url: str) -> Engine:
-    """Create an engine. For SQLite: create the file's directory, enforce FKs, use WAL."""
+def make_engine(url: str, read_only: bool = False) -> Engine:
+    """Create an engine. For SQLite: create the file's directory, enforce FKs, use WAL.
+
+    ``read_only``: every write through the engine fails in the database, and nothing is created.
+    """
     parsed = make_url(url)
     is_sqlite = parsed.get_backend_name() == "sqlite"
+    if read_only:
+        return _read_only_engine(url, is_sqlite)
     if is_sqlite and parsed.database not in (None, "", ":memory:"):
         Path(str(parsed.database)).parent.mkdir(parents=True, exist_ok=True)
     engine = create_engine(url)
@@ -29,6 +34,18 @@ def make_engine(url: str) -> Engine:
             cur.execute("PRAGMA foreign_keys=ON")
             cur.execute("PRAGMA journal_mode=WAL")
             cur.close()
+
+    return engine
+
+
+def _read_only_engine(url: str, is_sqlite: bool) -> Engine:
+    if not is_sqlite:
+        return create_engine(url, execution_options={"postgresql_readonly": True})
+    engine = create_engine(url)
+
+    @event.listens_for(engine, "connect")
+    def _refuse_writes(dbapi_conn: Any, _record: object) -> None:
+        dbapi_conn.execute("PRAGMA query_only=ON")
 
     return engine
 
