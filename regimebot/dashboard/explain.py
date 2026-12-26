@@ -136,9 +136,9 @@ def about(cfg: AppConfig) -> str:
         else ""
     )
     if trend.signal == "hold":
+        coins = "every coin it can afford" if too_small else "every coin"
         return (
-            "Always holds every coin, and holds less of a coin when its price swings more."
-            + too_small
+            f"Always holds {coins}, and holds less of a coin when its price swings more.{too_small}"
         )
     days = _days(trend.lookbacks)
     rule = {

@@ -418,8 +418,9 @@ def test_about_says_how_a_bot_decides(config: str, words: str) -> None:
 def test_a_small_wallet_says_that_it_leaves_out_coins_it_cannot_afford(rule: str) -> None:
     big = {"hold": "kraken_hold", "trend": "kraken"}[rule]
     small_words = explain.about(load_config(CONFIGS / f"wallet100_{rule}.yaml"))
+    big_words = explain.about(load_config(CONFIGS / f"{big}.yaml"))
     assert small_words == (
-        explain.about(load_config(CONFIGS / f"{big}.yaml"))
+        big_words.replace("every coin", "every coin it can afford")
         + " Leaves out a coin when its share is below the exchange's smallest order."
     )
 
