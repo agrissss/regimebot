@@ -184,6 +184,7 @@ def test_a_close_is_never_cut_and_an_order_under_min_notional_is_too_small(
     rm, p = risk_and_book(tmp_path, trend_cfg(), btc_qty=70.0)
     decision, approved = rm.evaluate_target(BTC, 70.0, 70.05, 100.0, p, D1)  # order 5 < 10
     assert (decision.approved, decision.rule, approved) == (False, "too_small", 70.0)
+    assert decision.detail == f"{BTC}: order notional 5.00 < 10.0"
     # a target worth under min notional is a close: the position is never left as dust
     decision, approved = rm.evaluate_target(BTC, 70.0, 0.05, 100.0, p, D1)
     assert (decision.approved, decision.qty, approved) == (True, 70.0, 0.0)
