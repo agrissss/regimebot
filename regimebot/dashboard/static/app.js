@@ -1,7 +1,7 @@
 import { createFeed } from "./feed.js";
 import { createFigures } from "./figures.js";
 import { createCandles } from "./live.js";
-import { chosenBot, moneyIn, walletGroups } from "./money.js";
+import { balanceCurve, chosenBot, moneyIn, overview, rateText } from "./money.js";
 
 const Charts = window.LightweightCharts;
 const FEED = "wss://uws.kraken.com/v2/public";
@@ -168,14 +168,12 @@ function drawPrice() {
 }
 
 function drawBots() {
-  const { euro, dollar } = walletGroups(view.bots);
-  drawList($("bots"), euro.length ? euro : dollar);
-  drawList($("dollar-bots"), euro.length ? dollar : []);
-  $("dollar-wallets").hidden = !euro.length || !dollar.length;
-  $("total").textContent = euro.length ? moneyIn(euro[0].eur_usd).money(euro[0].start) : "";
-  $("total-note").textContent = euro.length
-    ? "of pretend money. Each bot tries its own strategy with the same €100, so nothing is added up."
-    : `${dollar.length} bots with simulated money`;
+  const { main, older, total, note } = overview(view.bots);
+  drawList($("bots"), main);
+  drawList($("dollar-bots"), older);
+  $("dollar-wallets").hidden = !older.length;
+  $("total").textContent = total;
+  $("total-note").textContent = note;
 }
 
 function drawList(list, bots) {
@@ -323,8 +321,9 @@ function drawHoldings(positions) {
 }
 
 function drawCurve(bot) {
-  curve.applyOptions({ baseValue: { type: "price", price: wallet.own(bot.start) } });
-  curve.setData(bot.curve.map(([time, value]) => ({ time, value: wallet.own(value) })));
+  const { base, points: values } = balanceCurve(bot);
+  curve.applyOptions({ baseValue: { type: "price", price: base } });
+  curve.setData(values);
   const points = bot.curve.length;
   curveChart.timeScale().setVisibleLogicalRange({ from: -points * CURVE_MARGIN, to: points });
   $("curve").setAttribute("aria-label", `Balance from ${wallet.money(bot.start)} to ${wallet.money(bot.equity)}`);
@@ -333,7 +332,7 @@ function drawCurve(bot) {
 
 function drawBot(bot) {
   wallet = moneyIn(bot.eur_usd);
-  $("rate").textContent = bot.eur_usd ? `Euro amounts use a fixed rate: €1 is $${bot.eur_usd}.` : "";
+  $("rate").textContent = rateText(bot);
   $("title").textContent = bot.title;
   $("about").textContent = bot.about;
   $("state").textContent = stateText(bot);
@@ -448,15 +447,14 @@ const loadFigures = createFigures({
     view.bots = bots;
     const bot = chosenBot(bots, view.key);
     const changed = view.key !== bot.key || !bot.symbols.includes(view.symbol);
+    const first = document.body.classList.contains("loading");
     view.key = bot.key;
     if (!bot.symbols.includes(view.symbol)) view.symbol = bot.symbols[0];
     drawBots();
     drawBot(bot);
     document.body.classList.remove("loading");
-    if (changed || !candles.bars.length) {
-      showChosenBot();
-      loadCandles();
-    }
+    if (changed || first) showChosenBot();
+    if (changed || !candles.bars.length) loadCandles();
   },
   onDetail(detail) {
     completeAt = Date.now() / 1000;

@@ -130,6 +130,9 @@ nav {
   max-height: 100vh;
   overflow-y: auto;
 }
+nav :focus-visible {
+  outline-offset: -3px;
+}
 nav ul {
   list-style: none;
 }

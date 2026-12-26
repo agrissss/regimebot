@@ -4,7 +4,13 @@ import { test } from "node:test";
 import { createFeed } from "../regimebot/dashboard/static/feed.js";
 import { createFigures } from "../regimebot/dashboard/static/figures.js";
 import { applyTrade, createCandles, mergeLive } from "../regimebot/dashboard/static/live.js";
-import { chosenBot, moneyIn, walletGroups } from "../regimebot/dashboard/static/money.js";
+import {
+  balanceCurve,
+  chosenBot,
+  moneyIn,
+  overview,
+  rateText,
+} from "../regimebot/dashboard/static/money.js";
 
 const bar = (time, close, high = close, low = close) => ({ time, open: 10, high, low, close });
 const answer = (candles, live_product = "PF_XBTUSD") => ({ candles, seconds: 3600, live_product });
@@ -274,19 +280,45 @@ test("a wallet without a rate stays in dollars", () => {
   assert.deepEqual([money(10208.91), own(5), signed(-17.98)], ["$10,208.91", 5, "−$17.98"]);
 });
 
-test("the euro wallets come first and one of them is chosen", () => {
-  const bots = [
-    { key: "big", eur_usd: null },
-    { key: "small", eur_usd: 1.0695 },
-    { key: "small2", eur_usd: 1.0695 },
-  ];
-  const { euro, dollar } = walletGroups(bots);
-  assert.deepEqual([euro, dollar].map((group) => group.map((bot) => bot.key)), [
-    ["small", "small2"],
-    ["big"],
-  ]);
-  assert.equal(chosenBot(bots, null).key, "small");
-  assert.equal(chosenBot(bots, "big").key, "big");
-  assert.equal(chosenBot(bots, "gone").key, "small");
-  assert.equal(chosenBot(bots.slice(0, 1), null).key, "big");
+const big = { key: "big", eur_usd: null, start: 10000, curve: [[1, 10000], [2, 10203.81]] };
+const small = { key: "small", eur_usd: 1.0695, start: 106.95, curve: [[1, 106.95], [2, 108.0195]] };
+const small2 = { ...small, key: "small2" };
+const keys = (bots) => bots.map((bot) => bot.key);
+
+test("the header speaks only for the euro wallets, which fill the main list", () => {
+  const { main, older, total, note } = overview([big, small, small2]);
+  assert.deepEqual([keys(main), keys(older), total], [["small", "small2"], ["big"], "€100.00"]);
+  assert.equal(
+    note,
+    "of pretend money. Each of the 2 bots in the main list tries its own strategy with the same €100.00, so nothing is added up.",
+  );
+  assert.match(overview([small]).note, /The bot in the main list/);
+  assert.deepEqual(overview([small]).older, []);
+});
+
+test("without euro wallets the dollar ones fill the main list and nothing is added up", () => {
+  const { main, older, total, note } = overview([big]);
+  assert.deepEqual([keys(main), older, total, note], [["big"], [], "", "Bots with simulated money: 1"]);
+});
+
+test("a euro wallet is chosen first unless another bot is remembered", () => {
+  assert.equal(chosenBot([big, small, small2], null).key, "small");
+  assert.equal(chosenBot([big, small, small2], "big").key, "big");
+  assert.equal(chosenBot([big, small, small2], "gone").key, "small");
+  assert.equal(chosenBot([big], null).key, "big");
+});
+
+test("the balance curve is drawn in the currency of its wallet", () => {
+  const euro = balanceCurve(small);
+  assert.equal(euro.base.toFixed(4), "100.0000");
+  assert.deepEqual(euro.points.map((p) => [p.time, p.value.toFixed(4)]), [[1, "100.0000"], [2, "101.0000"]]);
+  assert.deepEqual(balanceCurve(big), {
+    base: 10000,
+    points: [{ time: 1, value: 10000 }, { time: 2, value: 10203.81 }],
+  });
+});
+
+test("the exchange rate is named only for a euro wallet", () => {
+  assert.equal(rateText(small), "Euro amounts use a fixed rate: €1 is $1.0695. Coin prices are in dollars.");
+  assert.equal(rateText(big), "");
 });
