@@ -288,12 +288,38 @@ scripts/paper_all.sh status   # paper status for each, with its process id; exit
 
 `start` launches each missing session like a single one (a config whose database is not set up yet, see below, is skipped with a message, so the script stays safe to re-run): `REGIMEBOT_CONFIG=config/<name>.yaml nohup caffeinate -i .venv/bin/regimebot paper run --resume latest >> data/paper_<name>.log 2>&1 &`. It recognises a running session by the `REGIMEBOT_CONFIG` value in the process environment, so start sessions with the script or with exactly that value. Set the same `REGIMEBOT_CONFIG` for every other command about a session (`paper status`, `paper end`, `report`). A backtest with one of these configs writes to that session's database, so run it while the session is stopped.
 
+### The 100 EUR sessions
+
+Seven more sessions run the seven daily rules above that differ in what they trade, each with 100 EUR instead of 10,000 USD. They answer one question: does a rule still work when Kraken's smallest order is a large part of the wallet?
+
+Each `config/wallet100_*.yaml` extends its 10,000 USD twin and changes three things:
+
+| Setting | Value | Why |
+|---|---|---|
+| `backtest.initial_equity` | 106.95 | 100 EUR in USD at the rate of 2026-12-26 |
+| `exchange.qty_steps` | 0.0001 BTC, 0.001 ETH, 0.01 SOL | Kraken Futures order steps, worth about 5, 1.6 and 0.6 USD on 2026-12-26 |
+| `risk.min_notional` | 0.5 | The default of 10 is more than most orders of a wallet this size, so the rules would hardly trade |
+
+The simulation holds dollars throughout. It does not charge for changing euros into dollars or back.
+
+| Config | Twin | Placeholder run id |
+|---|---|---|
+| `wallet100_trend` | `kraken` | 10000 |
+| `wallet100_trend_fast` | `kraken_trend_fast` | 11000 |
+| `wallet100_trend_slow` | `kraken_trend_slow` | 12000 |
+| `wallet100_trend_longflat` | `kraken_trend_longflat` | 13000 |
+| `wallet100_donchian` | `kraken_donchian` | 14000 |
+| `wallet100_momentum` | `kraken_momentum` | 15000 |
+| `wallet100_hold` | `kraken_hold` | 16000 |
+
+Set up their databases as described under "Adding another session", with the ids above.
+
 Two things are shared by every session, whatever the config, because the paper code keys them to the repository rather than to the database:
 
 - **The kill file.** `regimebot kill` creates `<repo>/data/KILL`, which halts and flattens every running session, run 31 included; each halted run then needs its own `regimebot paper clear-halt RUN_ID` under its own config. To stop one session, send it SIGTERM instead: `kill <pid>`, with the pid from `scripts/paper_all.sh status`. It stops cleanly and `start` resumes it.
 - **The run locks.** A run's lock is `data/paper_run_<id>.lock` and run ids are numbered per database, so two running sessions with the same run id block each other (the second refuses to start, "already running"). Each new database therefore holds one placeholder row in `runs` (mode `reserved`, ids 1000, 2000 and 3000), and its runs are numbered after it.
 
-Adding another session: copy a config, give it its own `database_url`, add its name to `CONFIGS` in `scripts/paper_all.sh`, then once:
+Adding another session: write a config that `extends` an existing one and changes what differs, give it its own `database_url`, add its name to `CONFIGS` in `scripts/paper_all.sh`, then once:
 
 ```bash
 export REGIMEBOT_CONFIG=config/<name>.yaml

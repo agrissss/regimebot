@@ -337,6 +337,24 @@ def _apply_override(raw: dict[str, Any], dotted: str, value: object) -> None:
     node[leaf] = value
 
 
+def _read_yaml(path: Path) -> dict[str, Any]:
+    with path.open(encoding="utf-8") as f:
+        raw = yaml.safe_load(f)
+    if not isinstance(raw, dict):
+        raise ValueError(f"config file {path} must contain a YAML mapping")
+    parent = raw.pop("extends", None)
+    return raw if parent is None else _merged(_read_yaml(path.parent / parent), raw)
+
+
+def _merged(base: dict[str, Any], changes: dict[str, Any]) -> dict[str, Any]:
+    nested = {
+        key: _merged(base[key], value)
+        for key, value in changes.items()
+        if isinstance(value, dict) and isinstance(base.get(key), dict)
+    }
+    return base | changes | nested
+
+
 def load_config(
     path: Path | None = None, overrides: Mapping[str, object] | None = None
 ) -> AppConfig:
@@ -344,14 +362,12 @@ def load_config(
 
     ``path=None`` uses the file named by a non-empty ``REGIMEBOT_CONFIG`` env var (a relative path
     is taken from the current directory), else ``config/default.yaml`` at the repository root. A
+    file may name another in ``extends`` (relative to itself) and list only the keys it changes. A
     non-empty ``DATABASE_URL`` env var replaces ``database_url``; ``overrides`` (dotted path to
     value) are applied last, before validation, so an explicit override wins.
     """
     path = path or Path(os.environ.get(CONFIG_ENV) or DEFAULT_CONFIG_PATH)
-    with path.open(encoding="utf-8") as f:
-        raw = yaml.safe_load(f)
-    if not isinstance(raw, dict):
-        raise ValueError(f"config file {path} must contain a YAML mapping")
+    raw = _read_yaml(path)
     if env_url := os.environ.get("DATABASE_URL"):
         raw["database_url"] = env_url
     for dotted, value in (overrides or {}).items():

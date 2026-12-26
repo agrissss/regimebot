@@ -1,0 +1,8 @@
+extends: kraken_momentum.yaml
+database_url: sqlite:///data/paper_wallet100_momentum.db
+exchange:
+  qty_steps: {"BTC/USD:USD": 0.0001, "ETH/USD:USD": 0.001, "SOL/USD:USD": 0.01}
+risk:
+  min_notional: 0.5
+backtest:
+  initial_equity: 106.95       # 100 EUR in USD on 2026-12-26
