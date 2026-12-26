@@ -296,3 +296,31 @@ Working an order over the minutes on Kraken (`config/kraken.yaml`, decisions 202
 | 30 | 10,106.98 | +379.90 (+3.80%) | 5.05 | -3.89 | 19 |
 
 One order was cut by the cap (an ETH short on 2026-10-27: 340 of 626 filled at 00:00) and its rest filled at 00:01; the 30-minute window never ran out. The bigger fill is the effect, not a better result: six weeks and nine trades say nothing either way.
+
+## Daily trend with 100 EUR at every hour of the day (criteria set 2026-12-26)
+
+Purpose: the owner will start with 100 EUR. A search of published bots, contests, funds and papers (2026-12-26) found no strategy with a verified live record that this account could copy. It left three candidates to check on stored data. The question is whether each one survives a wallet this small, and whether 00:00 UTC was a lucky hour.
+
+**What was known before the run.** All of this history has been used before, so a pass means "not rejected" and never "proven". The three rules had been replayed at 00:00, 04:00, 08:00, 12:00, 16:00 and 20:00 UTC, so 6 of the 24 hours were already seen. Candidate 3 was close to zero from April 2025 at all six and is expected to fail. Results at different hours are strongly correlated (0.95 or more by month), so "20 of 24" is much weaker evidence than 20 separate tests.
+
+**Rules.** BTC, ETH and SOL, long or in cash, one decision a day.
+
+1. *Futures trend.* Signal: the mean sign of close minus its 20, 50 and 100-day average, never below zero. Weight: signal x 0.15 / 3 / 30-day volatility, at most 0.75 a coin and 1.0 in total. Order steps 0.0001 BTC, 0.001 ETH, 0.01 SOL. Cost 0.08% an order, plus funding. Euro collateral.
+2. *Spot trend.* The same signal and weights with euro prices, minimum orders 0.0001 BTC, 0.001 ETH, 0.01 SOL, cost 0.23% an order, no funding.
+3. *Nine-speed breakout* (Zarattini, Pagani and Barbon, 2025), on futures. Lookbacks 5, 10, 20, 30, 60, 90, 150, 250 and 360 days: long at a new closing high, out at a stop that starts at the middle of the range and only rises. Weight: the mean of the nine x 0.25 / 3 / 90-day volatility, resized only when 20% off target.
+
+An order is skipped below 1% of the wallet (rules 1 and 2), below one step, or below the minimum. Decisions run from 2022-01-01 to 2026-11-21. Prices are Binance perpetual closes at each full hour. "Cash" is the ECB deposit rate, kept between 0% and 2.75%.
+
+**Pass marks.** All must hold. No adjusting and retrying.
+
+| Mark | 1 Futures | 2 Spot | 3 Breakout |
+|---|---|---|---|
+| Hours that beat cash | at least 20 of 24 | at least 20 of 24 | at least 20 of 24 |
+| Median Sharpe ratio | at least 0.5 | | at least 0.1 above candidate 1 |
+| Deepest daily drawdown at any hour | 20% or less | 20% or less | 20% or less |
+| Median return with costs doubled | beats cash | beats cash | |
+| Hours above zero from 2025-04-01 | at least 16 of 24 | at least 16 of 24 | at least 16 of 24 |
+| At 00:00, final balance against 200 runs with the weights shifted in time | beats at least 190 | | |
+| 100 EUR against 10,000 EUR, median return a year | | | within 2 points |
+
+Reported but not scored: how many hours would have hit the bot's permanent 10% drawdown halt. If candidates 1 and 2 both pass, spot is preferred unless its median return is more than 1 point a year lower, because a spot position cannot be liquidated.
