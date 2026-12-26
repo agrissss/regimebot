@@ -51,7 +51,7 @@ The full rules, with the criteria and results of each test, are in the [research
 
 ## Now: paper trading
 
-All the stored history, from 2021 to November 2026, has now been examined. The only clean test left is new data, so ten configurations are set up to paper trade side by side on live Kraken prices with simulated fills. None of them has a proven edge.
+All the stored history, from 2021 to November 2026, has now been examined. The only clean test left is new data, so ten configurations are set up to paper trade side by side on live Kraken prices with simulated fills. None of them has a proven edge. `regimebot dashboard` shows them all in the browser, with live candles and the reason for every order.
 
 A few months of paper results will not prove an edge either. Setup and kill switch: [docs/operations.md](docs/operations.md).
 

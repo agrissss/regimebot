@@ -281,11 +281,17 @@ class PaperStatus:
     stopped_at: datetime | None  # a clean stop (Ctrl-C, SIGTERM); None while running or crashed
     equity: tuple[datetime, float] | None  # last snapshot (one per decision)
     cash: float | None
+    marks: dict[str, float]  # the session's last price per symbol
     positions: list[Position]
     last_regimes: dict[str, tuple[datetime, str]]
     halted_reason: str | None
     risk_events: list[RiskEvent]  # the last STATUS_EVENTS, oldest first
     rejected_bars: dict[str, int]  # polled bars dropped by the OHLC sanity rules, per symbol
+
+
+def silence_limit(cfg: AppConfig) -> int:
+    """Seconds without a poll after which an open run counts as crashed or hung."""
+    return 3 * cfg.paper.poll_seconds + cfg.paper.stale_after_seconds
 
 
 def latest_open_run(session: Session) -> int | None:
@@ -347,6 +353,7 @@ def latest_status(session: Session) -> PaperStatus | None:
         else _utc(saved["stopped_at"]),
         equity=None if equity is None else (equity[0], equity[1]),
         cash=None if saved is None else float(saved["cash"]),
+        marks={} if saved is None else dict(saved.get("last_prices", {})),
         positions=[Position.from_state(state) for state in rows.values()],
         last_regimes={symbol: (ts, regime) for symbol, ts, regime in regimes},
         halted_reason=next((kind for kind in HALT_SEVERITY if kind in halts), None),

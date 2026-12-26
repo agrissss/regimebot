@@ -89,13 +89,20 @@ class CcxtExchange:
         raise AssertionError("unreachable")
 
     def fetch_candles(self, symbol: str, timeframe: str, since: datetime, limit: int) -> list[Bar]:
-        width = timedelta(minutes=timeframe_minutes(timeframe))
         cutoff = self._now() - CLOSE_GRACE  # read BEFORE the request: it may take a while
+        bars = self.fetch_chart_candles(symbol, timeframe, since, limit)
+        return [b for b in bars if b.ts <= cutoff]  # drop the forming bar (not closed yet)
+
+    def fetch_chart_candles(
+        self, symbol: str, timeframe: str, since: datetime, limit: int
+    ) -> list[Bar]:
+        """Bars with ``ts >= since``, the still-forming one included (its ``ts`` is in the
+        future). For display only: a decision must use ``fetch_candles``."""
+        width = timedelta(minutes=timeframe_minutes(timeframe))
         # ccxt's `since` is an open time; our `since` is a close time.
         rows = self._call(self._client.fetch_ohlcv, symbol, timeframe, _to_ms(since - width), limit)
         bars = [Bar(symbol, _from_ms(r[0]) + width, *(float(x) for x in r[1:6])) for r in rows]
-        # Drop the forming bar (not closed yet) and anything before `since`.
-        return [b for b in bars if since <= b.ts <= cutoff]
+        return [b for b in bars if b.ts >= since]
 
     def fetch_funding(
         self, symbol: str, since: datetime, limit: int

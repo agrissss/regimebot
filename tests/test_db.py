@@ -12,8 +12,8 @@ import pandas as pd
 import pytest
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import Engine, create_engine, insert, inspect, select
-from sqlalchemy.exc import IntegrityError, StatementError
+from sqlalchemy import Engine, create_engine, delete, func, insert, inspect, select
+from sqlalchemy.exc import DBAPIError, IntegrityError, StatementError
 from sqlalchemy.orm import Session
 from typer.testing import CliRunner
 
@@ -68,6 +68,32 @@ def make_candles(n: int = 5) -> pd.DataFrame:
         {"open": close - 0.1, "high": close + 1, "low": close - 1, "close": close, "volume": 10.0},
         index=idx,
     )
+
+
+def test_a_read_only_engine_reads_and_refuses_writes(engine: Engine, database_url: str) -> None:
+    with session_scope(engine) as s:
+        run = repo.create_run(s, Mode.PAPER, load_config())
+    reader = make_engine(database_url, read_only=True)
+    with reader.connect() as c:
+        assert c.execute(select(Run.id)).scalars().all() == [run]
+    with pytest.raises(DBAPIError, match="read-?only"), reader.begin() as c:
+        c.execute(delete(Run))
+    reader.dispose()
+
+
+def test_one_read_sees_one_state_while_the_run_keeps_writing(
+    engine: Engine, database_url: str
+) -> None:
+    runs = select(func.count()).select_from(Run)
+    reader = make_engine(database_url, read_only=True)
+    with reader.connect() as c:
+        assert c.execute(runs).scalar() == 0
+        with session_scope(engine) as s:
+            repo.create_run(s, Mode.PAPER, load_config())
+        assert c.execute(runs).scalar() == 0
+    with reader.connect() as c:
+        assert c.execute(runs).scalar() == 1
+    reader.dispose()
 
 
 def test_make_engine_creates_dir_and_enables_fk_and_wal(tmp_path: Path) -> None:
