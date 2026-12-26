@@ -16,6 +16,7 @@ from typing import Any
 import ccxt
 import pandas as pd
 import pytest
+import structlog
 import yaml
 from sqlalchemy import Engine, text
 from sqlalchemy.exc import OperationalError
@@ -151,8 +152,17 @@ RISING = {s: daily([100.0 + i for i in range(150)]) for s in (BTC, ETH)}
 
 
 def test_only_configs_with_a_paper_run_are_bots_and_no_database_is_created(folder: Path) -> None:
-    assert list(find_bots(folder)) == ["trend_live"]
+    with structlog.testing.capture_logs() as logs:
+        assert list(find_bots(folder)) == ["trend_live"]
     assert not (folder / "never_started.db").exists()
+    assert logs == []
+
+
+def test_an_unreadable_database_is_left_out_with_a_warning(folder: Path) -> None:
+    (folder / "never_started.db").write_bytes(b"not a database" * 100)
+    with structlog.testing.capture_logs() as logs:
+        assert list(find_bots(folder)) == ["trend_live"]
+    assert [(e["event"], e["bot"]) for e in logs] == [("dashboard_bot_unreadable", "never_started")]
 
 
 def test_the_dashboard_cannot_write_to_a_session_database(bot: Bot) -> None:
