@@ -316,6 +316,14 @@ def test_the_candidate_is_the_small_long_or_cash_session_with_bigger_positions()
     )
 
 
+def test_the_start_script_lists_every_session_config() -> None:
+    script = (DEFAULT_CONFIG_PATH.parents[1] / "scripts" / "paper_all.sh").read_text()
+    listed = script.split('CONFIGS="')[1].split('"')[0].split()
+    files = {p.stem for p in DEFAULT_CONFIG_PATH.parent.glob("*.yaml")}
+    assert len(listed) == len(set(listed)) == 18
+    assert set(listed) == {n for n in files if n.startswith(("kraken", "wallet100_"))}
+
+
 def test_every_config_file_loads_and_each_kraken_session_has_its_own_database() -> None:
     paths = sorted((DEFAULT_CONFIG_PATH.parent).glob("*.yaml"))
     configs = {path.stem: load_config(path) for path in paths}

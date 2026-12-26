@@ -402,6 +402,16 @@ def test_about_says_how_a_bot_decides(config: str, words: str) -> None:
     assert explain.about(load_config(CONFIGS / f"{config}.yaml")) == words
 
 
+@pytest.mark.parametrize("rule", ["hold", "trend"])
+def test_a_small_wallet_says_that_it_leaves_out_coins_it_cannot_afford(rule: str) -> None:
+    big = {"hold": "kraken_hold", "trend": "kraken"}[rule]
+    small_words = explain.about(load_config(CONFIGS / f"wallet100_{rule}.yaml"))
+    assert small_words == (
+        explain.about(load_config(CONFIGS / f"{big}.yaml"))
+        + " Leaves out a coin when its share is below the exchange's smallest order."
+    )
+
+
 def test_activity_names_each_order_once_newest_first_with_its_reason(bot: Bot) -> None:
     items = detail(bot, RISING, NOW)["activity"]
     assert [i["title"] for i in items] == [

@@ -17,7 +17,7 @@ CONFIGS="kraken kraken_trend_longflat kraken_playbook_15m kraken_breakout_1h
 
 # True when config/<name>.yaml's SQLite database exists and holds at least one run (a placeholder
 # or earlier runs), so a new run cannot take an id another session's lock already uses.
-# Never creates the file. Not opened with -readonly, which fails on a cleanly closed WAL database:
+# Not opened with -readonly, which fails on a cleanly closed WAL database:
 # https://www.sqlite.org/wal.html#read_only_databases
 ready() {
   db=$(sed -n 's|^database_url: sqlite:///||p' "config/$1.yaml")

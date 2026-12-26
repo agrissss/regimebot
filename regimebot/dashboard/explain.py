@@ -136,8 +136,16 @@ def about(cfg: AppConfig) -> str:
     if not trend.enabled:
         found = _any_of([SETUPS[name] for name in _setups(cfg)])
         return f"Looks for {found}. Every trade has a safety stop and a profit target."
+    too_small = (
+        " Leaves out a coin when its share is below the exchange's smallest order."
+        if cfg.exchange.qty_steps
+        else ""
+    )
     if trend.signal == "hold":
-        return "Always holds every coin, and holds less of a coin when its price swings more."
+        return (
+            "Always holds every coin, and holds less of a coin when its price swings more."
+            + too_small
+        )
     days = _days(trend.lookbacks)
     rule = {
         "sma": f"Checks whether the price is above its average over {days} days.",
@@ -147,6 +155,7 @@ def about(cfg: AppConfig) -> str:
     falls = "bets on a fall" if trend.mode == "long_short" else "holds nothing"
     return (
         f"{rule} Buys when most checks point up, {falls} when most point down. Decides once a day."
+        f"{too_small}"
     )
 
 
