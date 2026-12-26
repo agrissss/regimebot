@@ -1,5 +1,3 @@
-"""The local dashboard: figures, plain-word reasons and the loopback server."""
-
 import http.client
 import json
 import math
@@ -485,9 +483,6 @@ def test_a_stop_and_a_rejected_order_say_what_happened() -> None:
 
 
 class ChartClient:
-    """ccxt-shaped client with an endless hourly history: like an exchange, it answers with the
-    oldest ``limit`` candles opened at or after ``since``. The last one opened at ``NOW``."""
-
     timeout = 0
 
     def __init__(self, fail: bool = False) -> None:
