@@ -12,7 +12,7 @@ import math
 from datetime import datetime
 
 from regimebot.config import CostsConfig
-from regimebot.types import Bar, Fill, OrderSide, Side, side_sign
+from regimebot.types import Bar, Fill, OrderSide, Side, side_sign, whole_steps
 
 
 def _require_positive(name: str, value: float) -> None:
@@ -78,12 +78,14 @@ def market_fill(
     bar_volume: float,
     costs: CostsConfig,
     cap_participation: bool,
+    qty_step: float | None = None,
 ) -> Fill | None:
     """Taker fill against a quote that already contains the spread.
 
     Slippage = ``slippage_bps`` + ``impact_bps_per_pct`` per 1% of ``bar_volume`` taken.
-    Entries (``cap_participation``) are cut to ``max_participation * bar_volume`` and get no fill
-    (None) on a bar without volume; impact uses the cut qty. Exits are never cut and always
+    Entries (``cap_participation``) are cut to ``max_participation * bar_volume``, then to whole
+    ``qty_step``, and get no fill (None) on a bar without volume or when less than one step is
+    left; impact uses the cut qty. Exits are never cut and always
     fill: their participation is ``min(qty / bar_volume, 1)``, and 1 on a bar without volume,
     so an exit never gets cheaper as the bar thins. The fill records ``bid`` and ``ask``.
     """
@@ -98,6 +100,10 @@ def market_fill(
         if bar_volume <= 0:
             return None
         qty = min(qty, costs.max_participation * bar_volume)
+        if qty_step:
+            qty = whole_steps(qty, qty_step)
+        if qty == 0:
+            return None
         participation = qty / bar_volume
     else:
         participation = 1.0 if bar_volume <= 0 else min(qty / bar_volume, 1.0)

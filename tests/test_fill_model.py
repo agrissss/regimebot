@@ -20,7 +20,7 @@ from regimebot.execution.fill_model import (
     stop_fill,
     target_fill,
 )
-from regimebot.types import Bar, Fill, OrderSide, Side
+from regimebot.types import Bar, Fill, OrderSide, Side, whole_steps
 
 COSTS = CostsConfig(
     taker_fee_bps=5.0,
@@ -122,6 +122,24 @@ def test_entry_is_cut_to_max_participation_and_impact_uses_cut_qty() -> None:
     # slippage vs ref 100 = 8.0007 bps
     fill = market_fill(SYM, TS, BUY, 10.0, BID, ASK, 100.0, 100.0, COSTS, cap_participation=True)
     check(fill, BUY, 5.0, 100.080007, 0.2502000175, 8.0007, "taker", 100.0)
+
+
+def test_a_cut_entry_is_a_whole_number_of_order_steps() -> None:
+    def fill(volume: float) -> Fill | None:
+        return market_fill(
+            SYM, TS, BUY, 80.0, BID, ASK, 100.0, volume, COSTS, cap_participation=True, qty_step=0.7
+        )
+
+    room_for_71_steps, room_for_half_a_step = fill(1000.0), fill(7.0)
+    assert room_for_71_steps is not None and room_for_71_steps.qty == approx(71 * 0.7)
+    assert room_for_half_a_step is None
+
+
+def test_rounding_to_steps_never_loses_a_step_to_float_noise() -> None:
+    assert 0.3 / 0.1 < 3
+    assert whole_steps(0.3, 0.1) == approx(0.3)
+    assert whole_steps(0.29, 0.1) == approx(0.2)
+    assert whole_steps(0.09, 0.1) == 0
 
 
 def test_exit_is_never_cut_and_pays_full_impact() -> None:

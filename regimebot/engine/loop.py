@@ -54,6 +54,7 @@ from regimebot.types import (
     entry_order_side,
     exit_order_side,
     side_sign,
+    whole_steps,
 )
 
 log = structlog.get_logger(__name__)
@@ -304,7 +305,8 @@ class Engine:
         ``signal.ts`` + one decision width (``expired``: the next decision has passed), when there
         is no fill or one under ``risk.min_notional`` (``no_liquidity``), or when the fill price is
         at or beyond the stop (``gapped_through_stop``: the price gapped past it, 1R would not be
-        positive). A target-position order is handled like an entry (``_fill_target``).
+        positive). A target-position order is handled like an entry (``_fill_target``). Both are
+        rounded down to whole ``exchange.qty_steps``; an exit never is.
 
         The order is priced before it is removed: when pricing raises (a crossed quote, a
         non-finite volume), the order stays queued and the exception propagates."""
@@ -546,10 +548,13 @@ class Engine:
             bar_volume,
             self.cfg.costs,
             cap_participation=True,
+            qty_step=self.cfg.exchange.qty_steps.get(signal.symbol),
         )
         min_notional = self.cfg.risk.min_notional
         if fill is None or fill.qty * fill.price < min_notional:
-            why = "no volume" if fill is None else f"fill notional {fill.qty * fill.price:.2f}"
+            why = (
+                "nothing fillable" if fill is None else f"fill notional {fill.qty * fill.price:.2f}"
+            )
             detail = f"{why} at bar volume {bar_volume}, min notional {min_notional}"
             self._cancel_entry(signal.symbol, ts, "no_liquidity", detail)
             return
@@ -603,9 +608,12 @@ class Engine:
         current = self.portfolio.signed_qty(symbol)
         adds = current * order.target >= 0 and abs(order.target) > abs(current)
         qty = abs(order.target - current)
+        qty_step = self.cfg.exchange.qty_steps.get(symbol)
         if current * order.target < 0:  # a flip: cap its opening leg like an entry
             room = self.cfg.costs.max_participation * max(bar_volume, 0.0)
             opening = min(abs(order.target), room)
+            if qty_step:
+                opening = whole_steps(opening, qty_step)
             if opening * order.ref_price < self.cfg.risk.min_notional:
                 opening = 0.0
             qty = abs(current) + opening
@@ -620,13 +628,16 @@ class Engine:
             bar_volume,
             self.cfg.costs,
             cap_participation=adds,
+            qty_step=qty_step,
         )
         min_notional = self.cfg.risk.min_notional
         if fill is None or (adds and fill.qty * fill.price < min_notional):
             if not last:  # a working order waits for the next bar
                 self._targets[symbol] = replace(order, offered=True)
                 return
-            why = "no volume" if fill is None else f"fill notional {fill.qty * fill.price:.2f}"
+            why = (
+                "nothing fillable" if fill is None else f"fill notional {fill.qty * fill.price:.2f}"
+            )
             detail = f"{why} at bar volume {bar_volume}, min notional {min_notional}"
             self._cancel_target(symbol, ts, "no_liquidity", detail)
             return

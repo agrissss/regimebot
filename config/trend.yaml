@@ -7,6 +7,7 @@ exchange:
   symbols: ["BTC/USDT:USDT", "ETH/USDT:USDT", "SOL/USDT:USDT"]
   base_timeframe: 1m
   decision_timeframe: 1d       # one decision per day, at the 00:00 UTC close
+  qty_steps: {}
 costs:
   taker_fee_bps: 5.0
   maker_fee_bps: 2.0

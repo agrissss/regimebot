@@ -87,7 +87,7 @@ Copy `.env.example` to `.env` if you want a template; the program does not read 
 
 | Section | Controls |
 |---|---|
-| `exchange` | Venue (`binanceusdm`), symbols (BTC, ETH, SOL perpetuals), 1m base frame, 15m decision frame. |
+| `exchange` | Venue (`binanceusdm`), symbols (BTC, ETH, SOL perpetuals), 1m base frame, 15m decision frame. `qty_steps`: the venue's smallest order step per symbol. A small wallet needs it, because rounding is then a large part of each order. Empty means any size fills. |
 | `costs` | Taker 5 bps, maker 2 bps, half spread 1 bp, slippage 2 bps, impact 1 bp per 1% of bar volume, entry participation cap 5%. |
 | `features`, `regime` | Window lengths and thresholds for the causal features and the regime classifier. |
 | `playbook` | Per regime: which strategies may trade (in priority order), size multiplier, whether entries are allowed, whether to force-close. |

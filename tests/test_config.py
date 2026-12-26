@@ -1,3 +1,5 @@
+import json
+import math
 from pathlib import Path
 
 import pytest
@@ -138,6 +140,22 @@ def test_config_hash_stable_and_sensitive() -> None:
     assert base == config_hash(load_config())
     assert len(base) == 16
     assert base != config_hash(load_config(overrides={"risk.risk_per_trade": 0.01}))
+
+
+def test_order_steps_name_every_symbol_and_leave_older_config_hashes_unchanged() -> None:
+    hash_before_qty_steps = "128cd0ef746fcece"
+    assert config_hash(load_config()) == hash_before_qty_steps
+    steps = {"BTC/USDT:USDT": 0.0001, "ETH/USDT:USDT": 0.001, "SOL/USDT:USDT": 0.01}
+    stepped = load_config(overrides={"exchange.qty_steps": steps})
+    assert config_hash(stepped) != config_hash(load_config())
+    stored = json.loads(config_json(stepped)) | {"database_url": stepped.database_url}
+    assert AppConfig.model_validate(stored) == stepped
+    for wrong_symbols in ({"BTC/USDT:USDT": 0.0001}, {**steps, "DOGE/USDT:USDT": 1.0}):
+        with pytest.raises(ValidationError, match="qty_steps must name every symbol"):
+            load_config(overrides={"exchange.qty_steps": wrong_symbols})
+    for wrong_step in (0.0, math.inf, math.nan):
+        with pytest.raises(ValidationError):
+            load_config(overrides={"exchange.qty_steps": {**steps, "BTC/USDT:USDT": wrong_step}})
 
 
 def test_database_url_env_override(monkeypatch: pytest.MonkeyPatch) -> None:
