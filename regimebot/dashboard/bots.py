@@ -30,6 +30,8 @@ EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 DAY = timedelta(days=1)
 ACTIVITY_ITEMS = 40
 FLAT_TOLERANCE = 1e-9
+SMALL_WALLET = 1_000
+EUR_USD = 1.0695
 
 Json = dict[str, Any]
 
@@ -216,6 +218,7 @@ def _summary(bot: Bot, cfg: AppConfig, status: PaperStatus, now: datetime) -> Js
         "valued": explain.valued(cfg, state == "running"),
         "next_check": _seconds(EPOCH + ((now - EPOCH) // width + 1) * width),
         "start": start,
+        "eur_usd": EUR_USD if start < SMALL_WALLET else None,
         "equity": equity,
         "result": equity - start,
         "positions": [

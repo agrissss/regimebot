@@ -11,7 +11,6 @@ from regimebot.types import ExitReason, Regime, RiskDecision, RiskEvent
 
 FAST_DAYS, SLOW_DAYS = 50, 200
 USUAL_TARGET_VOL = 0.08
-SMALL_WALLET = 1_000
 
 EVERY = {
     "1m": "every minute",
@@ -106,12 +105,7 @@ def coin(symbol: str) -> str:
 
 
 def title(cfg: AppConfig) -> str:
-    """A short name that tells the configured sessions apart."""
-    small = cfg.backtest.initial_equity < SMALL_WALLET
-    return f"{_rule_name(cfg)}, small wallet" if small else _rule_name(cfg)
-
-
-def _rule_name(cfg: AppConfig) -> str:
+    """A short name that tells the sessions with the same starting money apart."""
     trend = cfg.strategies.daily_trend
     if not trend.enabled:
         name = "Mixed signals" if len(_setups(cfg)) > 1 else "Breakout"
@@ -142,9 +136,9 @@ def about(cfg: AppConfig) -> str:
         else ""
     )
     if trend.signal == "hold":
+        coins = "every coin it can afford" if too_small else "every coin"
         return (
-            "Always holds every coin, and holds less of a coin when its price swings more."
-            + too_small
+            f"Always holds {coins}, and holds less of a coin when its price swings more.{too_small}"
         )
     days = _days(trend.lookbacks)
     rule = {

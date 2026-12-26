@@ -29,6 +29,7 @@ STATIC = {
     "feed.js": "text/javascript; charset=utf-8",
     "figures.js": "text/javascript; charset=utf-8",
     "live.js": "text/javascript; charset=utf-8",
+    "money.js": "text/javascript; charset=utf-8",
     "lightweight-charts.js": "text/javascript; charset=utf-8",
     "lightweight-charts.LICENSE": "text/plain; charset=utf-8",
 }

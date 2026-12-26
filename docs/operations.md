@@ -302,7 +302,7 @@ Each of the seven extends its 10,000 USD twin and changes three things:
 
 The simulation holds dollars throughout. It does not charge for changing euros into dollars or back.
 
-A coin whose share is smaller than one order step is not held. On 2026-12-26 the largest Bitcoin position the seven could want was about 3 USD, and one step was about 5 USD, so none of them could hold Bitcoin. The share grows when Bitcoin gets calmer. The candidate could want about 6 USD, which is one step.
+A coin whose share is smaller than one order step is not bought. On 2026-12-26 the largest Bitcoin position the seven could want was about 3 USD, and one step was about 5 USD, so none of them could hold Bitcoin. The share grows when Bitcoin gets calmer. The candidate could want about 6 USD, which is one step.
 
 | Config | Twin | Placeholder run id |
 |---|---|---|

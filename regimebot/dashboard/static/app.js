@@ -1,6 +1,7 @@
 import { createFeed } from "./feed.js";
 import { createFigures } from "./figures.js";
 import { createCandles } from "./live.js";
+import { balanceCurve, chosenBot, moneyIn, overview, rateText } from "./money.js";
 
 const Charts = window.LightweightCharts;
 const FEED = "wss://uws.kraken.com/v2/public";
@@ -34,6 +35,7 @@ const view = {
   older: false,
 };
 const candles = createCandles();
+let wallet = moneyIn(null);
 
 function make(tag, props = {}, ...children) {
   const node = Object.assign(document.createElement(tag), props);
@@ -41,22 +43,15 @@ function make(tag, props = {}, ...children) {
   return node;
 }
 
-const dollars = (value) =>
-  Math.abs(value).toLocaleString("en-US", { style: "currency", currency: "USD" });
-const money = (value) => (value < 0 ? `−${dollars(value)}` : dollars(value));
 const price = (value) =>
   value.toLocaleString("en-US", {
     minimumFractionDigits: value >= 1000 ? 0 : 2,
     maximumFractionDigits: value >= 1000 ? 0 : 2,
   });
-const rounded = (value) => Math.round(value * 100) / 100;
-const signed = (value) =>
-  rounded(value) === 0 ? dollars(0) : `${value > 0 ? "+" : "−"}${dollars(value)}`;
 const percent = (value) => {
   const text = `${Math.abs(value * 100).toFixed(2)}%`;
   return text === "0.00%" ? text : `${value < 0 ? "−" : "+"}${text}`;
 };
-const direction = (value) => (rounded(value) === 0 ? "" : value > 0 ? "up" : "down");
 const coinOf = (symbol) => symbol.split("/")[0];
 const color = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 
@@ -173,8 +168,16 @@ function drawPrice() {
 }
 
 function drawBots() {
-  const list = $("bots");
-  for (const bot of view.bots) {
+  const { main, older, total, note } = overview(view.bots);
+  drawList($("bots"), main);
+  drawList($("dollar-bots"), older);
+  $("dollar-wallets").hidden = !older.length;
+  $("total").textContent = total;
+  $("total-note").textContent = note;
+}
+
+function drawList(list, bots) {
+  for (const bot of bots) {
     let button = list.querySelector(`[data-key="${CSS.escape(bot.key)}"]`);
     if (!button) {
       button = make("button", { type: "button" });
@@ -187,7 +190,7 @@ function drawBots() {
     button.replaceChildren(
       make("span", { className: "name", textContent: bot.title }),
       make("span", {
-        className: direction(bot.result),
+        className: moneyIn(bot.eur_usd).direction(bot.result),
         textContent: percent(bot.result / bot.start),
       }),
       make("span", {
@@ -196,11 +199,6 @@ function drawBots() {
       }),
     );
   }
-  const total = view.bots.reduce((sum, bot) => sum + bot.equity, 0);
-  const start = view.bots.reduce((sum, bot) => sum + bot.start, 0);
-  $("total").textContent = money(total);
-  $("total-note").textContent =
-    `in ${view.bots.length} bots, ${signed(total - start)} so far. Simulated money.`;
 }
 
 function stateText(bot) {
@@ -244,7 +242,7 @@ function drawMoney(costs) {
         "div",
         {},
         make("dt", { textContent: name }),
-        make("dd", { className: `figure ${direction(value)}`, textContent: signed(value) }),
+        make("dd", { className: `figure ${wallet.direction(value)}`, textContent: wallet.signed(value) }),
         make("dd", { className: "note", textContent: note }),
       ),
     ),
@@ -270,8 +268,8 @@ function drawActivity(all) {
           item.profit === null
             ? ""
             : make("span", {
-                className: direction(item.profit),
-                textContent: signed(item.profit),
+                className: wallet.direction(item.profit),
+                textContent: wallet.signed(item.profit),
               }),
         ),
         make("p", { textContent: item.why }),
@@ -303,8 +301,11 @@ function drawHoldings(positions) {
           textContent: p.side === "long" ? "Gains if it rises" : "Gains if it falls",
         }),
       ),
-      make("td", {}, make("span", { className: direction(p.profit), textContent: signed(p.profit) })),
-      make("td", { textContent: dollars(p.value) }),
+      make("td", {}, make("span", {
+          className: wallet.direction(p.profit),
+          textContent: wallet.signed(p.profit),
+        })),
+      make("td", { textContent: wallet.plain(p.value) }),
       make("td", { textContent: `$${price(p.entry)}` }),
       make("td", { textContent: `$${price(p.price)}` }),
     ),
@@ -320,22 +321,25 @@ function drawHoldings(positions) {
 }
 
 function drawCurve(bot) {
-  curve.applyOptions({ baseValue: { type: "price", price: bot.start } });
-  curve.setData(bot.curve.map(([time, value]) => ({ time, value })));
+  const { base, points: values } = balanceCurve(bot);
+  curve.applyOptions({ baseValue: { type: "price", price: base } });
+  curve.setData(values);
   const points = bot.curve.length;
   curveChart.timeScale().setVisibleLogicalRange({ from: -points * CURVE_MARGIN, to: points });
-  $("curve").setAttribute("aria-label", `Balance from ${money(bot.start)} to ${money(bot.equity)}`);
-  $("curve-note").textContent = `Started with ${money(bot.start)}, now ${money(bot.equity)}.`;
+  $("curve").setAttribute("aria-label", `Balance from ${wallet.money(bot.start)} to ${wallet.money(bot.equity)}`);
+  $("curve-note").textContent = `Started with ${wallet.money(bot.start)}, now ${wallet.money(bot.equity)}.`;
 }
 
 function drawBot(bot) {
+  wallet = moneyIn(bot.eur_usd);
+  $("rate").textContent = rateText(bot);
   $("title").textContent = bot.title;
   $("about").textContent = bot.about;
   $("state").textContent = stateText(bot);
-  $("balance").textContent = money(bot.equity);
+  $("balance").textContent = wallet.money(bot.equity);
   $("valued").textContent = bot.valued;
-  $("result").className = direction(bot.result);
-  $("result").textContent = `${signed(bot.result)} (${percent(bot.result / bot.start)})`;
+  $("result").className = wallet.direction(bot.result);
+  $("result").textContent = `${wallet.signed(bot.result)} (${percent(bot.result / bot.start)})`;
   drawChoices("coins", Object.fromEntries(bot.symbols.map((s) => [s, coinOf(s)])), view.symbol, (symbol) =>
     choose({ symbol }),
   );
@@ -441,17 +445,16 @@ const loadFigures = createFigures({
   chosen: () => view.key,
   onList(bots) {
     view.bots = bots;
-    const bot = bots.find((b) => b.key === view.key) ?? bots[0];
+    const bot = chosenBot(bots, view.key);
     const changed = view.key !== bot.key || !bot.symbols.includes(view.symbol);
+    const first = document.body.classList.contains("loading");
     view.key = bot.key;
     if (!bot.symbols.includes(view.symbol)) view.symbol = bot.symbols[0];
     drawBots();
     drawBot(bot);
     document.body.classList.remove("loading");
-    if (changed || !candles.bars.length) {
-      showChosenBot();
-      loadCandles();
-    }
+    if (changed || first) showChosenBot();
+    if (changed || !candles.bars.length) loadCandles();
   },
   onDetail(detail) {
     completeAt = Date.now() / 1000;
@@ -465,9 +468,11 @@ const loadFigures = createFigures({
 });
 
 function showChosenBot() {
-  const strip = $("bots");
-  const chosen = strip.querySelector('[aria-current="true"]')?.parentElement;
-  if (chosen) strip.scrollLeft = chosen.offsetLeft - strip.offsetLeft;
+  const chosen = document.querySelector('nav [aria-current="true"]')?.parentElement;
+  if (!chosen) return;
+  const strip = chosen.parentElement;
+  if (strip.id === "dollar-bots") $("dollar-wallets").open = true;
+  strip.scrollLeft = chosen.offsetLeft - strip.offsetLeft;
 }
 
 function choose(change) {

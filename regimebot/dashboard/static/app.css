@@ -124,12 +124,22 @@ main:focus {
   grid-template-columns: 20rem minmax(0, 1fr);
 }
 nav {
-  border-right: 1px solid var(--line);
+  position: sticky;
+  top: 0;
+  align-self: start;
+  max-height: 100vh;
+  overflow-y: auto;
+}
+nav :focus-visible {
+  outline-offset: -3px;
 }
 nav ul {
   list-style: none;
-  position: sticky;
-  top: 0;
+}
+summary {
+  padding: 1rem 1.25rem 1rem clamp(1rem, 3vw, 2.5rem);
+  color: var(--quiet);
+  cursor: pointer;
 }
 nav button {
   display: grid;
@@ -169,6 +179,7 @@ nav .status.bad {
 }
 main {
   padding: 2rem clamp(1rem, 3vw, 2.5rem) 3rem;
+  border-left: 1px solid var(--line);
 }
 main > section,
 .columns section {
@@ -420,14 +431,24 @@ footer {
   }
 }
 @media (max-width: 54rem) {
+  .total {
+    order: 1;
+    flex-basis: 100%;
+  }
+  .feed {
+    margin-left: auto;
+  }
   .layout {
     grid-template-columns: minmax(0, 1fr);
   }
   nav {
-    border-right: 0;
+    position: static;
+    max-height: none;
+  }
+  main {
+    border-left: 0;
   }
   nav ul {
-    position: static;
     display: flex;
     overflow-x: auto;
   }

@@ -23,7 +23,7 @@ from typer.testing import CliRunner
 from regimebot import cli
 from regimebot.config import AppConfig, Timeframe, load_config
 from regimebot.dashboard import explain
-from regimebot.dashboard.bots import Bot, chart, detail, find_bots, orders, summary
+from regimebot.dashboard.bots import EUR_USD, Bot, chart, detail, find_bots, orders, summary
 from regimebot.dashboard.market import CHART_BARS, Market
 from regimebot.dashboard.server import STATIC, STATIC_DIR, make_server
 from regimebot.data.exchange import CcxtExchange
@@ -68,7 +68,7 @@ def target_position(symbol: str, side: Side, qty: float, entry: float, ts: datet
 
 
 def write_config(folder: Path, name: str, source: str, **changes: Any) -> AppConfig:
-    raw = yaml.safe_load((CONFIGS / source).read_text())
+    raw = load_config(CONFIGS / source).model_dump(mode="json")
     raw["database_url"] = f"sqlite:///{folder}/{name}.db"
     for section, values in changes.items():
         raw[section] |= values
@@ -180,6 +180,18 @@ def test_a_read_only_engine_does_not_create_a_missing_database(tmp_path: Path) -
     with pytest.raises(OperationalError, match="unable to open"):
         make_engine(f"sqlite:///{missing}", read_only=True).connect()
     assert not missing.exists()
+
+
+def test_a_100_euro_wallet_is_shown_in_euros_and_a_big_one_in_dollars(bot: Bot) -> None:
+    assert summary(bot, NOW)["eur_usd"] is None
+    small = [load_config(path) for path in CONFIGS.glob("wallet100_*.yaml")]
+    assert [cfg.backtest.initial_equity for cfg in small] == pytest.approx([100 * EUR_USD] * 8)
+
+
+def test_a_small_wallet_carries_its_exchange_rate(tmp_path: Path) -> None:
+    record(tmp_path, "small", "wallet100_trend.yaml", cash=106.95)
+    row = summary(find_bots(tmp_path)["small"], NOW)
+    assert (row["start"], row["eur_usd"]) == (106.95, EUR_USD)
 
 
 def test_balance_is_cash_plus_open_positions_at_the_sessions_marks(bot: Bot) -> None:
@@ -406,8 +418,9 @@ def test_about_says_how_a_bot_decides(config: str, words: str) -> None:
 def test_a_small_wallet_says_that_it_leaves_out_coins_it_cannot_afford(rule: str) -> None:
     big = {"hold": "kraken_hold", "trend": "kraken"}[rule]
     small_words = explain.about(load_config(CONFIGS / f"wallet100_{rule}.yaml"))
+    big_words = explain.about(load_config(CONFIGS / f"{big}.yaml"))
     assert small_words == (
-        explain.about(load_config(CONFIGS / f"{big}.yaml"))
+        big_words.replace("every coin", "every coin it can afford")
         + " Leaves out a coin when its share is below the exchange's smallest order."
     )
 
@@ -468,13 +481,14 @@ def test_titles_tell_the_sessions_apart() -> None:
         "kraken_trend_ls_fill", "kraken_trend_fast", "kraken_trend_slow", "kraken_donchian",
         "kraken_momentum", "kraken_hold",
     ]  # fmt: skip
-    names += sorted(path.stem for path in CONFIGS.glob("wallet100_*.yaml"))
-    titles = {n: explain.title(load_config(CONFIGS / f"{n}.yaml")) for n in names}
-    assert len(set(titles.values())) == len(names) == 18
-    assert titles["kraken"] == "Trend"
-    assert titles["wallet100_trend"] == "Trend, small wallet"
-    assert titles["wallet100_trend_longflat"] == "Trend, buy only, small wallet"
-    assert titles["wallet100_candidate"] == "Trend, buy only, larger trades, small wallet"
+    small = [path.stem for path in CONFIGS.glob("wallet100_*.yaml")]
+    titles = {n: explain.title(load_config(CONFIGS / f"{n}.yaml")) for n in [*names, *small]}
+    assert (len(names), len(small)) == (10, 8)
+    assert len({titles[n] for n in names}) == len(names)
+    assert len({titles[n] for n in small}) == len(small)
+    assert titles["kraken"] == titles["wallet100_trend"] == "Trend"
+    assert titles["wallet100_trend_longflat"] == "Trend, buy only"
+    assert titles["wallet100_candidate"] == "Trend, buy only, larger trades"
 
 
 def test_events_are_put_in_plain_words() -> None:
